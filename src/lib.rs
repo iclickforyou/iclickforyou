@@ -209,7 +209,7 @@ fn render_current_route(
         "/contact" => {
             root.set_inner_html(&render_info_page(
                 "Contact IclickforYou",
-                "Questions about events, UPI billing, or studio onboarding? Reach us at hello@iclickforyou.com or message us on Instagram @iclickforyou_.",
+                "Deepak Kashyap Photography — Call or WhatsApp: <a href=\"tel:+917489952917\" class=\"text-gold hover:underline font-semibold\">7489952917</a> · Instagram: <a href=\"https://www.instagram.com/iclickforyou_/\" target=\"_blank\" rel=\"noreferrer\" class=\"text-gold hover:underline font-semibold\">@iclickforyou_</a> · Email: idpkkashyap500@gmail.com",
             ));
         }
         "/guide" => {
@@ -877,7 +877,7 @@ fn render_footer_section() -> String {
 
     format!(
         r##"<footer class="border-t border-room-line py-8 text-center text-xs text-zinc-500">
-  <p>© 2026 IclickforYou. Made for Indian photographers.</p>
+  <p>© 2026 IclickforYou · Deepak Kashyap Photography · <a href="tel:+917489952917" class="text-gold hover:underline">📞 7489952917</a> · <a href="https://www.instagram.com/iclickforyou_/" target="_blank" rel="noreferrer" class="text-gold hover:underline">@iclickforyou_</a></p>
   <p class="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
     <a class="transition hover:text-white" href="/contact">Contact us</a>
     <a class="transition hover:text-white" href="/terms">Terms of Service</a>
@@ -892,8 +892,8 @@ fn render_footer_section() -> String {
     )
 }
 
-fn svg_aperture() -> &'static str {
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-aperture h-6 w-6 text-gold"><circle cx="12" cy="12" r="10"></circle><path d="m14.31 8 5.74 9.94"></path><path d="M9.69 8h11.48"></path><path d="m7.38 12 5.74-9.94"></path><path d="M9.69 16 3.95 6.06"></path><path d="M14.31 16H2.83"></path><path d="m16.62 12-5.74 9.94"></path></svg>"#
+pub fn svg_aperture() -> &'static str {
+    r#"<img src="/demo/iclickforyou_logo.jpg" alt="IclickforYou" class="h-8 w-8 rounded-full object-cover border border-gold/60">"#
 }
 
 fn render_subpage_nav() -> String {

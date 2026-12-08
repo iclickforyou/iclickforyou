@@ -36,6 +36,72 @@
 </head>
 <body class="bg-room text-ivory antialiased">
   <div id="app"></div>
+  <script>
+    window.icfyCopyPickedFiles = async function(itemsJson) {
+      if (!window.showDirectoryPicker) {
+        throw new Error("Browser folder picker requires Chrome, Edge, or Brave on desktop.");
+      }
+      const items = JSON.parse(itemsJson);
+      if (!items.length) {
+        throw new Error("No selected photos to copy.");
+      }
+      const dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      const rawExts = new Set(["arw","cr3","cr2","nef","dng","raf","orf","rw2","pef","srw"]);
+      const imgExts = new Set(["jpg","jpeg","png","webp","tif","tiff"]);
+      const rawMap = new Map();
+      const imgMap = new Map();
+
+      for await (const [name, handle] of dirHandle.entries()) {
+        if (handle.kind !== "file") continue;
+        const dot = name.lastIndexOf(".");
+        if (dot <= 0) continue;
+        const stem = name.slice(0, dot).toLowerCase();
+        const ext = name.slice(dot + 1).toLowerCase();
+        if (rawExts.has(ext)) rawMap.set(stem, { name, handle });
+        else if (imgExts.has(ext)) imgMap.set(stem, { name, handle });
+      }
+
+      const stemOf = (fn) => {
+        const dot = fn.lastIndexOf(".");
+        return (dot > 0 ? fn.slice(0, dot) : fn).toLowerCase();
+      };
+      const hasRaw = items.some((it) => rawMap.has(stemOf(it.filename)));
+      const destName = `Selected_${items.length}_${hasRaw ? "RAWs" : "Photos"}`;
+      const destDir = await dirHandle.getDirectoryHandle(destName, { create: true });
+
+      const copied = [];
+      const missing = [];
+      const notes = [];
+
+      for (const it of items) {
+        const match = rawMap.get(stemOf(it.filename)) || imgMap.get(stemOf(it.filename));
+        if (match) {
+          const srcFile = await match.handle.getFile();
+          const outHandle = await destDir.getFileHandle(match.name, { create: true });
+          const writable = await outHandle.createWritable();
+          await writable.write(srcFile);
+          await writable.close();
+          copied.push(match.name);
+        } else {
+          missing.push(it.filename);
+        }
+        if (it.note && it.note.trim()) {
+          notes.push(`${it.filename} - ${it.note.trim()}`);
+        }
+      }
+
+      let notesWritten = false;
+      if (notes.length > 0) {
+        const nh = await destDir.getFileHandle("Client_Notes.txt", { create: true });
+        const nw = await nh.createWritable();
+        await nw.write(notes.join("\n"));
+        await nw.close();
+        notesWritten = true;
+      }
+
+      return JSON.stringify({ copied: copied.length, missing, destName, notesWritten });
+    };
+  </script>
   <script type="module">
     import init from '/pkg/snapbridges_wasm.js';
     init().catch((err) => console.error('WASM init failed:', err));

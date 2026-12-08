@@ -484,14 +484,19 @@ fn render_events_list(
         <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
           <div id="upload-file-bar-{id}" class="h-full bg-emerald-500 transition-all duration-75" style="width: 0%"></div>
         </div>
+        <p id="upload-fail-list-{id}" class="hidden text-[11px] text-red-400 break-words"></p>
       </div>
     </div>
 
     <div>
-      <label class="block text-xs font-medium text-zinc-300 mb-1.5">Auto-Copy Picked RAWs or JPGs (Local Folder Path)</label>
+      <label class="block text-xs font-medium text-zinc-300 mb-1.5">Auto-Copy Picked RAWs or JPGs</label>
+      <div class="flex flex-wrap gap-2 mb-2">
+        <button id="browser-copy-{id}" type="button" class="rounded-full bg-gold px-4 py-1.5 text-xs font-semibold text-black transition hover:brightness-110">Select Local Folder &amp; Copy</button>
+        <button id="copy-names-{id}" type="button" class="rounded-full border border-room-line px-3.5 py-1.5 text-xs text-zinc-300 transition hover:border-gold hover:text-gold">Copy Filenames</button>
+      </div>
       <div class="flex gap-2">
-        <input id="raw-dir-{id}" type="text" placeholder="e.g. D:\Weddings\ChiranjivAnjali\Photos" class="flex-1 rounded-lg border border-room-line bg-room px-3 py-1.5 text-xs text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
-        <button id="copy-raws-{id}" type="button" class="rounded-full border border-gold/60 px-4 py-1.5 text-xs font-semibold text-gold transition hover:bg-gold hover:text-black">Copy Files</button>
+        <input id="raw-dir-{id}" type="text" placeholder="Or local PC path (when running locally)" class="flex-1 rounded-lg border border-room-line bg-room px-3 py-1.5 text-xs text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
+        <button id="copy-raws-{id}" type="button" class="rounded-full border border-gold/60 px-4 py-1.5 text-xs font-semibold text-gold transition hover:bg-gold hover:text-black">Server Copy</button>
       </div>
       <p id="raw-status-{id}" class="mt-1.5 text-[11px] text-zinc-400"></p>
     </div>
@@ -573,6 +578,7 @@ fn render_events_list(
                 spawn_local(async move {
                     let mut ok_count: u32 = 0;
                     let mut fail_count: u32 = 0;
+                    let mut failed_names: Vec<String> = Vec::new();
                     for i in 0..count {
                         if let Some(f) = files.get(i) {
                             let fname = f.name();
@@ -599,10 +605,17 @@ fn render_events_list(
                                 }
                                 Err(_) => {
                                     fail_count += 1;
+                                    failed_names.push(fname.clone());
                                     set_text(
                                         &doc2,
                                         &format!("upload-fail-text-{eid2}"),
                                         &format!("{fail_count} failed"),
+                                    );
+                                    set_hidden(&doc2, &format!("upload-fail-list-{eid2}"), false);
+                                    set_text(
+                                        &doc2,
+                                        &format!("upload-fail-list-{eid2}"),
+                                        &format!("Failed files: {}", failed_names.join(", ")),
                                     );
                                 }
                             }
@@ -621,13 +634,109 @@ fn render_events_list(
                     let summary = if fail_count == 0 {
                         format!("Completed: {ok_count} of {count} photos uploaded (100%).")
                     } else {
-                        format!("Finished: {ok_count} uploaded, {fail_count} failed out of {count}.")
+                        format!("Finished: {ok_count} uploaded, {fail_count} failed out of {count}. Re-upload the failed files listed below.")
                     };
                     set_text(&doc2, &format!("upload-status-{eid2}"), &summary);
                     set_text(&doc2, &format!("upload-file-name-{eid2}"), "All files processed");
                 });
             });
             upload_input.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())?;
+            cb.forget();
+        }
+
+        let picked_items: Vec<serde_json::Value> = evt
+            .photos
+            .iter()
+            .filter(|p| p.selected)
+            .map(|p| serde_json::json!({ "filename": p.filename, "note": p.note }))
+            .collect();
+        let picked_json = serde_json::to_string(&picked_items).unwrap_or_else(|_| "[]".to_string());
+        let picked_names: String = evt
+            .photos
+            .iter()
+            .filter(|p| p.selected)
+            .map(|p| {
+                if p.note.trim().is_empty() {
+                    p.filename.clone()
+                } else {
+                    format!("{} - {}", p.filename, p.note.trim())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        if let Some(bcopy_btn) = document.get_element_by_id(&format!("browser-copy-{id}")) {
+            let win = window.clone();
+            let doc = document.clone();
+            let eid = id.clone();
+            let items_json = picked_json.clone();
+            let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+                if items_json == "[]" {
+                    set_text(&doc, &format!("raw-status-{eid}"), "No selected photos yet.");
+                    return;
+                }
+                let Ok(fn_val) = js_sys::Reflect::get(&win, &JsValue::from_str("icfyCopyPickedFiles")) else {
+                    set_text(&doc, &format!("raw-status-{eid}"), "Refresh page to load folder picker.");
+                    return;
+                };
+                let Ok(func) = fn_val.dyn_into::<js_sys::Function>() else {
+                    set_text(&doc, &format!("raw-status-{eid}"), "Folder picker unavailable.");
+                    return;
+                };
+                set_text(&doc, &format!("raw-status-{eid}"), "Select your local folder in the popup...");
+                let doc2 = doc.clone();
+                let eid2 = eid.clone();
+                match func.call1(&win, &JsValue::from_str(&items_json)) {
+                    Ok(promise_val) => {
+                        if let Ok(promise) = promise_val.dyn_into::<js_sys::Promise>() {
+                            spawn_local(async move {
+                                match wasm_bindgen_futures::JsFuture::from(promise).await {
+                                    Ok(res_val) => {
+                                        let raw_str = res_val.as_string().unwrap_or_default();
+                                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_str) {
+                                            let copied = v.get("copied").and_then(|x| x.as_u64()).unwrap_or(0);
+                                            let missing = v.get("missing").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                                            let dest = v.get("destName").and_then(|x| x.as_str()).unwrap_or("Selected_Photos");
+                                            let notes = v.get("notesWritten").and_then(|x| x.as_bool()).unwrap_or(false);
+                                            let n_msg = if notes { " + Client_Notes.txt" } else { "" };
+                                            set_text(
+                                                &doc2,
+                                                &format!("raw-status-{eid2}"),
+                                                &format!("Copied {copied} file(s){n_msg} into {dest} ({missing} missing)."),
+                                            );
+                                        }
+                                    }
+                                    Err(err) => {
+                                        let msg = err.as_string().unwrap_or_else(|| format!("{err:?}"));
+                                        set_text(&doc2, &format!("raw-status-{eid2}"), &msg);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        set_text(&doc, &format!("raw-status-{eid}"), &format!("Error: {err:?}"));
+                    }
+                }
+            });
+            bcopy_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+            cb.forget();
+        }
+
+        if let Some(cnames_btn) = document.get_element_by_id(&format!("copy-names-{id}")) {
+            let win = window.clone();
+            let doc = document.clone();
+            let eid = id.clone();
+            let names = picked_names.clone();
+            let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+                if names.is_empty() {
+                    set_text(&doc, &format!("raw-status-{eid}"), "No selected photos to copy.");
+                    return;
+                }
+                let _ = win.navigator().clipboard().write_text(&names);
+                set_text(&doc, &format!("copy-names-{eid}"), "Copied Filenames!");
+            });
+            cnames_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
             cb.forget();
         }
 
@@ -794,13 +903,16 @@ fn render_pin_gate(document: &Document, info: &GalleryPublicInfo) -> Result<(), 
     Ok(())
 }
 
+const FOLDER_SIZE: usize = 300;
+
 fn mount_gallery_interactive(document: &Document, evt: EventGallery) -> Result<(), JsValue> {
     let Some(main) = document.get_element_by_id("gallery-main") else {
         return Ok(());
     };
     let state = Rc::new(RefCell::new(evt));
     let active_idx: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
-    render_gallery_cards(document, &main, &state, &active_idx)
+    let active_folder: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+    render_gallery_cards(document, &main, &state, &active_idx, &active_folder)
 }
 
 fn render_gallery_cards(
@@ -808,17 +920,45 @@ fn render_gallery_cards(
     main: &web_sys::Element,
     state: &Rc<RefCell<EventGallery>>,
     active_idx: &Rc<RefCell<Option<usize>>>,
+    active_folder: &Rc<RefCell<usize>>,
 ) -> Result<(), JsValue> {
     let evt = state.borrow();
+    let total_photos = evt.photos.len();
+    let folder_count = ((total_photos + FOLDER_SIZE - 1) / FOLDER_SIZE).max(1);
+    let current_folder = (*active_folder.borrow()).min(folder_count - 1);
+    let start = current_folder * FOLDER_SIZE;
+    let end = (start + FOLDER_SIZE).min(total_photos);
     let selected_count = evt.photos.iter().filter(|p| p.selected).count();
+
+    let folder_tabs_html: String = if folder_count > 1 {
+        let tabs: String = (0..folder_count)
+            .map(|f| {
+                let f_start = f * FOLDER_SIZE;
+                let f_end = (f_start + FOLDER_SIZE).min(total_photos);
+                let f_sel = evt.photos[f_start..f_end].iter().filter(|p| p.selected).count();
+                let cls = if f == current_folder {
+                    "rounded-full bg-gold px-4 py-1.5 text-xs font-semibold text-black transition"
+                } else {
+                    "rounded-full border border-room-line bg-room-card px-4 py-1.5 text-xs text-zinc-300 transition hover:border-gold hover:text-gold"
+                };
+                format!(
+                    r##"<button id="gal-folder-{f}" type="button" class="{cls}">Folder {} ({}-{}) · {f_sel} ❤️</button>"##,
+                    f + 1,
+                    f_start + 1,
+                    f_end
+                )
+            })
+            .collect();
+        format!(r##"<div class="mb-6 flex flex-wrap justify-center gap-2">{tabs}</div>"##)
+    } else {
+        String::new()
+    };
 
     let download_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" x2="12" y1="15" y2="3"></line></svg>"#;
 
-    let cards: String = evt
-        .photos
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
+    let cards: String = (start..end)
+        .map(|i| {
+            let p = &evt.photos[i];
             let heart_cls = if p.selected {
                 "lucide lucide-heart h-5 w-5 heart-pop fill-heart text-heart"
             } else {
@@ -868,6 +1008,7 @@ fn render_gallery_cards(
   <h1 class="mt-3 font-serif text-4xl font-semibold text-ivory">{couple}</h1>
   <p class="mt-2 text-sm text-zinc-400">Selected: <span id="gal-selected-count" class="font-semibold text-gold">{selected_count}</span> <span class="font-semibold text-gold">/ {limit}</span> photos · Tap any photo to preview or download</p>
 </div>
+{folder_tabs_html}
 <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4">{cards}</div>
 <div class="mt-10 text-center space-y-3">
   <button id="gal-submit-btn" type="button" class="rounded-full bg-emerald-600 px-8 py-3.5 text-sm font-semibold text-white transition hover:brightness-110">Submit Final Selection</button>
@@ -899,10 +1040,25 @@ fn render_gallery_cards(
         }
     ));
 
-    let photo_len = evt.photos.len();
     drop(evt);
 
-    for i in 0..photo_len {
+    for f in 0..folder_count {
+        if let Some(fbtn) = document.get_element_by_id(&format!("gal-folder-{f}")) {
+            let doc = document.clone();
+            let m = main.clone();
+            let st = Rc::clone(state);
+            let act = Rc::clone(active_idx);
+            let af = Rc::clone(active_folder);
+            let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+                *af.borrow_mut() = f;
+                let _ = render_gallery_cards(&doc, &m, &st, &act, &af);
+            });
+            fbtn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+            cb.forget();
+        }
+    }
+
+    for i in start..end {
         // Tap photo to open lightbox preview
         if let Some(img_el) = document.get_element_by_id(&format!("gal-img-{i}")) {
             let doc = document.clone();
