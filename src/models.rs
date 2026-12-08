@@ -102,6 +102,20 @@ pub struct OtpRequestResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignupOtpRequest {
+    pub email: String,
+    pub studio_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignupVerifyRequest {
+    pub email: String,
+    pub studio_name: String,
+    pub password: String,
+    pub otp: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateEventRequest {
     pub owner_email: String,
     pub studio_name: String,

@@ -107,6 +107,30 @@ pub async fn verify_otp(email: String, otp: String) -> Result<StudioSession, Str
     Ok(session)
 }
 
+pub async fn request_signup_otp(email: String, studio_name: String) -> Result<OtpRequestResponse, String> {
+    let body = serde_json::to_string(&SignupOtpRequest { email, studio_name })
+        .map_err(|e| e.to_string())?;
+    fetch_json("POST", "/api/auth/signup-otp", Some(body)).await
+}
+
+pub async fn verify_signup(
+    email: String,
+    studio_name: String,
+    password: String,
+    otp: String,
+) -> Result<StudioSession, String> {
+    let body = serde_json::to_string(&SignupVerifyRequest {
+        email,
+        studio_name,
+        password,
+        otp,
+    })
+    .map_err(|e| e.to_string())?;
+    let session: StudioSession = fetch_json("POST", "/api/auth/verify-signup", Some(body)).await?;
+    save_session(&session);
+    Ok(session)
+}
+
 pub async fn list_events(email: &str) -> Result<Vec<EventGallery>, String> {
     let encoded = js_sys::encode_uri_component(email)
         .as_string()

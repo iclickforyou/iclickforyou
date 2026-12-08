@@ -23,44 +23,48 @@ pub fn render_login_view(
   {nav}
   <main class="flex-1 flex items-center justify-center px-4 py-16">
     <div class="w-full max-w-md rounded-2xl border border-room-line bg-room-card p-8 shadow-[0_0_80px_-30px_rgba(232,168,73,0.35)]">
-      <h1 class="font-serif text-3xl font-semibold text-ivory text-center">Photographer Studio Login</h1>
-      <p class="mt-2 text-center text-sm text-zinc-400">Sign in with your studio password or a 6-digit OTP.</p>
+      <h1 class="font-serif text-3xl font-semibold text-ivory text-center">Photographer Studio Access</h1>
+      <p class="mt-2 text-center text-sm text-zinc-400">Sign in with your email &amp; PIN/password, or verify your email once to sign up.</p>
 
       <div class="mt-5 grid grid-cols-2 gap-2 rounded-full border border-room-line bg-room p-1 text-xs font-semibold">
-        <button id="tab-pw" type="button" class="rounded-full bg-gold py-2 text-black transition">Password</button>
-        <button id="tab-otp" type="button" class="rounded-full py-2 text-zinc-400 transition hover:text-ivory">6-Digit OTP</button>
+        <button id="tab-pw" type="button" class="rounded-full bg-gold py-2 text-black transition">Sign In</button>
+        <button id="tab-otp" type="button" class="rounded-full py-2 text-zinc-400 transition hover:text-ivory">Create Account</button>
       </div>
 
       <div class="mt-5 space-y-4">
         <div>
-          <label for="login-email" class="block text-xs font-medium text-zinc-300 mb-1.5">Studio Email or WhatsApp Number</label>
-          <input id="login-email" type="text" placeholder="studio@example.com" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
-        </div>
-        <div>
-          <label for="login-studio" class="block text-xs font-medium text-zinc-300 mb-1.5">Studio Name (for new accounts)</label>
-          <input id="login-studio" type="text" placeholder="e.g. IclickforYou Studio" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
+          <label for="login-email" class="block text-xs font-medium text-zinc-300 mb-1.5">Studio Email</label>
+          <input id="login-email" type="email" placeholder="studio@example.com" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
         </div>
 
         <div id="pw-panel" class="space-y-4">
           <div>
-            <label for="login-password" class="block text-xs font-medium text-zinc-300 mb-1.5">Password (min 4 chars)</label>
-            <input id="login-password" type="password" placeholder="••••••••" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
+            <label for="login-password" class="block text-xs font-medium text-zinc-300 mb-1.5">Login PIN or Password</label>
+            <input id="login-password" type="password" placeholder="Enter your 4+ char PIN or password" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
           </div>
-          <button id="login-submit-btn" type="button" class="w-full rounded-full bg-gold py-3 text-sm font-semibold text-black transition hover:brightness-110">Sign In / Register →</button>
+          <button id="login-submit-btn" type="button" class="w-full rounded-full bg-gold py-3 text-sm font-semibold text-black transition hover:brightness-110">Sign In →</button>
         </div>
 
         <div id="otp-panel" class="hidden space-y-4">
-          <button id="otp-request-btn" type="button" class="w-full rounded-full border border-gold/60 py-2.5 text-xs font-semibold text-gold transition hover:bg-gold hover:text-black">Generate 6-Digit OTP</button>
           <div>
-            <label for="login-otp" class="block text-xs font-medium text-zinc-300 mb-1.5">Enter 6-Digit OTP (from server terminal)</label>
+            <label for="login-studio" class="block text-xs font-medium text-zinc-300 mb-1.5">Studio Name</label>
+            <input id="login-studio" type="text" placeholder="e.g. Royal Frames Studio" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
+          </div>
+          <div>
+            <label for="signup-password" class="block text-xs font-medium text-zinc-300 mb-1.5">Create Login PIN or Password (min 4 chars)</label>
+            <input id="signup-password" type="password" placeholder="e.g. 4-digit PIN or password" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
+          </div>
+          <button id="otp-request-btn" type="button" class="w-full rounded-full border border-gold/60 py-2.5 text-xs font-semibold text-gold transition hover:bg-gold hover:text-black">Send Verification OTP to Email</button>
+          <div>
+            <label for="login-otp" class="block text-xs font-medium text-zinc-300 mb-1.5">Enter 6-Digit Email OTP (one-time verification)</label>
             <input id="login-otp" type="text" maxlength="6" placeholder="123456" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm tracking-widest text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
           </div>
-          <button id="otp-verify-btn" type="button" class="w-full rounded-full bg-gold py-3 text-sm font-semibold text-black transition hover:brightness-110">Verify OTP &amp; Enter →</button>
+          <button id="otp-verify-btn" type="button" class="w-full rounded-full bg-gold py-3 text-sm font-semibold text-black transition hover:brightness-110">Verify Email &amp; Create Account →</button>
         </div>
       </div>
 
       <p id="login-status" class="hidden mt-4 rounded-lg border border-gold/40 bg-room px-3.5 py-2.5 text-xs text-gold"></p>
-      <p class="mt-6 text-center text-xs text-zinc-500">Protected by Bearer session tokens &amp; local Rust backend.</p>
+      <p class="mt-6 text-center text-xs text-zinc-500">Email verification is required once at signup. Future logins use your Email + PIN/Password.</p>
     </div>
   </main>
 </div>"##,
@@ -93,32 +97,31 @@ pub fn render_login_view(
         cb_otp.forget();
     }
 
-    // Password login
+    // Sign In with Email + PIN/Password
     if let Some(btn) = document.get_element_by_id("login-submit-btn") {
         let doc = document.clone();
         let win = window.clone();
         let on_ok = Rc::clone(&on_success);
         let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
             let email = input_val(&doc, "login-email");
-            let studio = input_val(&doc, "login-studio");
             let password = input_val(&doc, "login-password");
             if email.trim().is_empty() || password.trim().len() < 4 {
-                set_status(&doc, "login-status", "Enter your email/phone and a password (min 4 characters).");
+                set_status(&doc, "login-status", "Enter your email and a 4+ char PIN or password.");
                 return;
             }
-            set_status(&doc, "login-status", "Verifying credentials...");
+            set_status(&doc, "login-status", "Signing in...");
             let doc2 = doc.clone();
             let win2 = win.clone();
             let ok = Rc::clone(&on_ok);
             spawn_local(async move {
-                match api::login(email, studio, password).await {
+                match api::login(email, String::new(), password).await {
                     Ok(_) => {
                         if let Ok(h) = win2.history() {
                             let _ = h.push_state_with_url(&JsValue::NULL, "", Some("/dashboard"));
                         }
                         ok();
                     }
-                    Err(err) => set_status(&doc2, "login-status", &format!("Login failed: {err}")),
+                    Err(err) => set_status(&doc2, "login-status", &format!("Sign in failed: {err}")),
                 }
             });
         });
@@ -126,20 +129,20 @@ pub fn render_login_view(
         cb.forget();
     }
 
-    // OTP request
+    // Signup OTP request
     if let Some(btn) = document.get_element_by_id("otp-request-btn") {
         let doc = document.clone();
         let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
             let email = input_val(&doc, "login-email");
             let studio = input_val(&doc, "login-studio");
-            if email.trim().is_empty() {
-                set_status(&doc, "login-status", "Enter your email or WhatsApp number first.");
+            if email.trim().is_empty() || !email.contains('@') {
+                set_status(&doc, "login-status", "Enter a valid email address first.");
                 return;
             }
-            set_status(&doc, "login-status", "Generating 6-digit OTP...");
+            set_status(&doc, "login-status", "Sending 6-digit verification OTP...");
             let doc2 = doc.clone();
             spawn_local(async move {
-                match api::request_otp(email, studio).await {
+                match api::request_signup_otp(email, studio).await {
                     Ok(res) => set_status(&doc2, "login-status", &res.message),
                     Err(err) => set_status(&doc2, "login-status", &format!("OTP error: {err}")),
                 }
@@ -149,31 +152,33 @@ pub fn render_login_view(
         cb.forget();
     }
 
-    // OTP verify
+    // Signup OTP verification + PIN/Password creation
     if let Some(btn) = document.get_element_by_id("otp-verify-btn") {
         let doc = document.clone();
         let win = window.clone();
         let on_ok = Rc::clone(&on_success);
         let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
             let email = input_val(&doc, "login-email");
+            let studio = input_val(&doc, "login-studio");
+            let password = input_val(&doc, "signup-password");
             let otp = input_val(&doc, "login-otp");
-            if email.trim().is_empty() || otp.trim().is_empty() {
-                set_status(&doc, "login-status", "Enter both your email/phone and the 6-digit OTP.");
+            if email.trim().is_empty() || password.trim().len() < 4 || otp.trim().len() < 6 {
+                set_status(&doc, "login-status", "Enter your email, a 4+ char Login PIN/Password, and the 6-digit OTP.");
                 return;
             }
-            set_status(&doc, "login-status", "Verifying OTP...");
+            set_status(&doc, "login-status", "Verifying email & creating account...");
             let doc2 = doc.clone();
             let win2 = win.clone();
             let ok = Rc::clone(&on_ok);
             spawn_local(async move {
-                match api::verify_otp(email, otp).await {
+                match api::verify_signup(email, studio, password, otp).await {
                     Ok(_) => {
                         if let Ok(h) = win2.history() {
                             let _ = h.push_state_with_url(&JsValue::NULL, "", Some("/dashboard"));
                         }
                         ok();
                     }
-                    Err(err) => set_status(&doc2, "login-status", &format!("OTP failed: {err}")),
+                    Err(err) => set_status(&doc2, "login-status", &format!("Verification failed: {err}")),
                 }
             });
         });
@@ -242,13 +247,27 @@ pub fn render_dashboard_view(
         session.studio_logo_url.as_str()
     };
 
+    let plan_badge = if session.email.eq_ignore_ascii_case("kashyapd105@gmail.com") {
+        "Founder · Unlimited".to_string()
+    } else if session.is_admin {
+        "Admin · Unlimited".to_string()
+    } else {
+        match session.active_plan.as_str() {
+            "event" => "Event Pass (5,000 photos)".to_string(),
+            "wedding" => "Mega Wedding (8,000 photos)".to_string(),
+            "monthly" => "Studio Monthly (Unlimited)".to_string(),
+            "annual" => "Studio Annual (Unlimited)".to_string(),
+            _ => "Free (1 gallery · 3,000 photos)".to_string(),
+        }
+    };
+
     root.set_inner_html(&format!(
         r##"<div class="min-h-screen bg-room text-ivory flex flex-col">
   <nav class="sticky top-0 z-40 border-b border-room-line bg-room/85 backdrop-blur-md">
     <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
       <a class="flex items-center gap-2 font-serif text-2xl" href="/">{aperture} IclickforYou</a>
       <div class="flex items-center gap-3 text-sm">
-        <span class="hidden md:inline rounded-full border border-room-line bg-room-card px-3 py-1 text-xs text-gold">Plan: {active_plan}</span>
+        <span class="hidden md:inline rounded-full border border-room-line bg-room-card px-3 py-1 text-xs text-gold">{plan_badge}</span>
         <span class="hidden sm:inline text-zinc-400">{studio} <span class="text-zinc-600">({email})</span></span>
         {admin_btn_html}
         <button id="logout-btn" class="rounded-full border border-room-line px-4 py-1.5 text-xs text-zinc-300 transition hover:border-gold">Sign out</button>
@@ -331,7 +350,7 @@ pub fn render_dashboard_view(
         aperture = crate::svg_aperture(),
         studio = html_escape(&session.studio_name),
         email = html_escape(&session.email),
-        active_plan = html_escape(&session.active_plan),
+        plan_badge = html_escape(&plan_badge),
         studio_phone = html_escape(&session.studio_phone),
         logo_preview_src = html_escape(logo_preview_src),
     ));

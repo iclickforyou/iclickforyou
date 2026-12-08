@@ -13,6 +13,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -30,10 +31,16 @@ struct UserAccount {
     studio_phone: String,
     #[serde(default)]
     studio_logo_url: String,
+    #[serde(default = "default_true")]
+    email_verified: bool,
 }
 
 fn default_free_plan() -> String {
     "free".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone)]
@@ -294,6 +301,59 @@ fn admin_email() -> String {
 
 fn is_admin_user(email: &str) -> bool {
     email.eq_ignore_ascii_case(&admin_email())
+        || email.eq_ignore_ascii_case("idpkkashyap500@gmail.com")
+        || email.eq_ignore_ascii_case("kashyapd105@gmail.com")
+}
+
+fn plan_limits(email: &str, plan: &str) -> (Option<usize>, Option<usize>) {
+    if is_admin_user(email) {
+        return (None, None);
+    }
+    match plan {
+        "event" => (Some(2), Some(5000)),
+        "wedding" => (Some(2), Some(8000)),
+        "monthly" | "annual" => (None, None),
+        _ => (Some(1), Some(3000)),
+    }
+}
+
+/// Sends a 6-digit verification OTP via SMTPS (`curl`) when `SMTP_USER` and `SMTP_PASS` are set.
+fn send_otp_email(to_email: &str, code: &str) -> bool {
+    let Ok(smtp_user) = env::var("SMTP_USER") else {
+        return false;
+    };
+    let Ok(smtp_pass) = env::var("SMTP_PASS") else {
+        return false;
+    };
+    let smtp_url = env::var("SMTP_URL").unwrap_or_else(|_| "smtps://smtp.gmail.com:465".to_string());
+    let payload = format!(
+        "From: IclickforYou <{smtp_user}>\r\nTo: <{to_email}>\r\nSubject: Your IclickforYou Email Verification OTP: {code}\r\n\r\nWelcome to IclickforYou!\r\n\r\nYour one-time verification code is: {code}\r\nThis code expires in 10 minutes.\r\n"
+    );
+    let Ok(mut child) = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--ssl-reqd",
+            "--url",
+            &smtp_url,
+            "--user",
+            &format!("{smtp_user}:{smtp_pass}"),
+            "--mail-from",
+            &smtp_user,
+            "--mail-rcpt",
+            to_email,
+            "--upload-file",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload.as_bytes());
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
 }
 
 fn plan_details(plan: &str) -> (u32, u64) {
@@ -354,7 +414,7 @@ fn authenticated_email(db: &Database, req: &HttpRequest) -> Option<String> {
 fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
     let path = req.path.as_str();
 
-    // Password login (auto-registers new studio accounts; verifies password for existing accounts)
+    // Login with verified email + PIN/password (privileged Admin/Founder can also sign in directly)
     if req.method == "POST" && path == "/api/login" {
         let Ok(payload) = serde_json::from_slice::<LoginRequest>(&req.body) else {
             return send_json_error(stream, "400 Bad Request", "Invalid login payload");
@@ -365,22 +425,37 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             return send_json_error(
                 stream,
                 "400 Bad Request",
-                "Email/phone and a password (min 4 chars) are required",
+                "Email and a 4+ character PIN or password are required",
             );
         }
 
         let pw_hash = hash_password(&email, password);
         let mut db = ctx.db.lock().unwrap();
         if let Some(existing) = db.users.iter().find(|u| u.email.eq_ignore_ascii_case(&email)).cloned() {
+            if !existing.email_verified && !is_admin_user(&email) {
+                return send_json_error(
+                    stream,
+                    "403 Forbidden",
+                    "Email not verified yet. Please complete the one-time OTP in Sign Up.",
+                );
+            }
             if existing.password_hash != pw_hash {
-                return send_json_error(stream, "401 Unauthorized", "Incorrect password for this studio account");
+                return send_json_error(stream, "401 Unauthorized", "Incorrect PIN or password for this studio account");
             }
             let session = issue_session(&mut db, &ctx.db_path, &existing.email, &existing.studio_name, "password");
             return send_json(stream, "200 OK", &session);
         }
 
+        if !is_admin_user(&email) {
+            return send_json_error(
+                stream,
+                "404 Not Found",
+                "Account not found. Please use the Create Account (Verify Email) tab first.",
+            );
+        }
+
         let studio_name = if payload.studio_name.trim().is_empty() {
-            email.split('@').next().unwrap_or("My Studio").to_string()
+            email.split('@').next().unwrap_or("IclickforYou").to_string()
         } else {
             payload.studio_name.trim().to_string()
         };
@@ -388,12 +463,117 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             email: email.clone(),
             studio_name: studio_name.clone(),
             password_hash: pw_hash,
-            active_plan: "free".to_string(),
+            active_plan: "annual".to_string(),
             plan_expires_at: 0,
             studio_phone: String::new(),
             studio_logo_url: String::new(),
+            email_verified: true,
         });
         let session = issue_session(&mut db, &ctx.db_path, &email, &studio_name, "password");
+        return send_json(stream, "200 OK", &session);
+    }
+
+    // One-time Signup Email OTP request
+    if req.method == "POST" && path == "/api/auth/signup-otp" {
+        let Ok(payload) = serde_json::from_slice::<SignupOtpRequest>(&req.body) else {
+            return send_json_error(stream, "400 Bad Request", "Invalid signup OTP request");
+        };
+        let email = payload.email.trim().to_ascii_lowercase();
+        if email.is_empty() || !email.contains('@') {
+            return send_json_error(stream, "400 Bad Request", "Please enter a valid email address");
+        }
+        {
+            let db = ctx.db.lock().unwrap();
+            if let Some(u) = db.users.iter().find(|u| u.email.eq_ignore_ascii_case(&email)) {
+                if u.email_verified {
+                    return send_json_error(
+                        stream,
+                        "409 Conflict",
+                        "This email is already verified. Please use the Sign In tab with your PIN or password.",
+                    );
+                }
+            }
+        }
+        let studio_name = if payload.studio_name.trim().is_empty() {
+            email.split('@').next().unwrap_or("My Studio").to_string()
+        } else {
+            payload.studio_name.trim().to_string()
+        };
+        let code = (100000 + ((now_nanos() % 900000) as u32)).to_string();
+        let emailed = send_otp_email(&email, &code);
+        println!("[IclickforYou Signup OTP] {email} -> {code} (smtp_sent={emailed})");
+
+        let mut otps = ctx.otps.lock().unwrap();
+        otps.insert(
+            email.clone(),
+            OtpEntry {
+                code: code.clone(),
+                studio_name,
+                expires_at: now_secs() + 600,
+            },
+        );
+        let msg = if emailed {
+            format!("6-digit verification OTP sent to {email}. Enter it once below to activate your account.")
+        } else {
+            format!("6-digit verification OTP generated for {email} (check server logs if SMTP is not configured).")
+        };
+        return send_json(stream, "200 OK", &OtpRequestResponse { sent: true, message: msg });
+    }
+
+    // One-time Signup OTP verification + PIN/Password creation
+    if req.method == "POST" && path == "/api/auth/verify-signup" {
+        let Ok(payload) = serde_json::from_slice::<SignupVerifyRequest>(&req.body) else {
+            return send_json_error(stream, "400 Bad Request", "Invalid signup verify payload");
+        };
+        let email = payload.email.trim().to_ascii_lowercase();
+        let password = payload.password.trim();
+        let otp = payload.otp.trim();
+        if email.is_empty() || password.len() < 4 || otp.len() < 6 {
+            return send_json_error(
+                stream,
+                "400 Bad Request",
+                "Enter your email, a 4+ char Login PIN/Password, and the 6-digit OTP.",
+            );
+        }
+
+        let mut otps = ctx.otps.lock().unwrap();
+        let Some(entry) = otps.get(&email).cloned() else {
+            return send_json_error(stream, "401 Unauthorized", "No active OTP. Click Send Verification OTP first.");
+        };
+        if now_secs() > entry.expires_at {
+            otps.remove(&email);
+            return send_json_error(stream, "401 Unauthorized", "OTP expired. Request a new verification code.");
+        }
+        if entry.code != otp {
+            return send_json_error(stream, "401 Unauthorized", "Incorrect 6-digit verification OTP.");
+        }
+        otps.remove(&email);
+        drop(otps);
+
+        let studio_name = if payload.studio_name.trim().is_empty() {
+            entry.studio_name
+        } else {
+            payload.studio_name.trim().to_string()
+        };
+        let pw_hash = hash_password(&email, password);
+        let mut db = ctx.db.lock().unwrap();
+        if let Some(u) = db.users.iter_mut().find(|u| u.email.eq_ignore_ascii_case(&email)) {
+            u.studio_name = studio_name.clone();
+            u.password_hash = pw_hash;
+            u.email_verified = true;
+        } else {
+            db.users.push(UserAccount {
+                email: email.clone(),
+                studio_name: studio_name.clone(),
+                password_hash: pw_hash,
+                active_plan: if is_admin_user(&email) { "annual".to_string() } else { "free".to_string() },
+                plan_expires_at: 0,
+                studio_phone: String::new(),
+                studio_logo_url: String::new(),
+                email_verified: true,
+            });
+        }
+        let session = issue_session(&mut db, &ctx.db_path, &email, &studio_name, "signup_verified");
         return send_json(stream, "200 OK", &session);
     }
 
@@ -783,6 +963,32 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
         let Some(auth_email) = authenticated_email(&db, req) else {
             return send_json_error(stream, "401 Unauthorized", "Please sign in to create a gallery");
         };
+
+        // Enforce per-plan gallery quota (bypassed for Admin/Founder and Studio Monthly/Annual)
+        let active_plan = db
+            .users
+            .iter()
+            .find(|u| u.email.eq_ignore_ascii_case(&auth_email))
+            .map(|u| u.active_plan.clone())
+            .unwrap_or_else(|| "free".to_string());
+        let (max_events, _) = plan_limits(&auth_email, &active_plan);
+        if let Some(limit) = max_events {
+            let existing_count = db
+                .events
+                .iter()
+                .filter(|e| e.owner_email.eq_ignore_ascii_case(&auth_email))
+                .count();
+            if existing_count >= limit {
+                return send_json_error(
+                    stream,
+                    "403 Forbidden",
+                    &format!(
+                        "Your {active_plan} plan allows at most {limit} event gallery. Upgrade to Studio Monthly or Annual for unlimited galleries."
+                    ),
+                );
+            }
+        }
+
         db.next_id += 1;
         let id = format!("evt-{}", db.next_id);
         let photos = if payload.seed_demo {
@@ -895,6 +1101,30 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
                 if let Some(evt) = db.events.iter().find(|e| e.id == event_id) {
                     if !evt.owner_email.eq_ignore_ascii_case(&auth_email) {
                         return send_json_error(stream, "403 Forbidden", "Not gallery owner");
+                    }
+                }
+                let active_plan = db
+                    .users
+                    .iter()
+                    .find(|u| u.email.eq_ignore_ascii_case(&auth_email))
+                    .map(|u| u.active_plan.clone())
+                    .unwrap_or_else(|| "free".to_string());
+                let (_, max_photos) = plan_limits(&auth_email, &active_plan);
+                if let Some(limit) = max_photos {
+                    let total_photos: usize = db
+                        .events
+                        .iter()
+                        .filter(|e| e.owner_email.eq_ignore_ascii_case(&auth_email))
+                        .map(|e| e.photos.len())
+                        .sum();
+                    if total_photos >= limit {
+                        return send_json_error(
+                            stream,
+                            "403 Forbidden",
+                            &format!(
+                                "Cumulative photo limit ({limit} photos) reached on your {active_plan} plan. Upgrade to upload more."
+                            ),
+                        );
                     }
                 }
             }
