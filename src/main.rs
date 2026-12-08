@@ -1009,7 +1009,10 @@ fn content_type_for(path: &Path) -> &'static str {
 }
 
 fn write_response(stream: &mut TcpStream, status: &str, mime: &str, body: &[u8]) -> std::io::Result<()> {
-    let cache_ctrl = if mime.starts_with("text/html") {
+    let cache_ctrl = if mime.starts_with("text/html")
+        || mime.contains("javascript")
+        || mime == "application/wasm"
+    {
         "no-store, no-cache, must-revalidate"
     } else {
         "no-cache"
