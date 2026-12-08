@@ -454,7 +454,7 @@ fn render_events_list(
         <h3 class="font-serif text-2xl font-semibold text-ivory">{couple}</h3>
         {status_badge}
       </div>
-      <p class="mt-1 text-xs text-zinc-400">ID: <span class="font-mono text-zinc-300">{id}</span> · PIN: <span class="font-mono text-gold">{pin}</span> · {total} photos · <span class="text-gold">{selected} / {limit} selected</span></p>
+      <p class="mt-1 text-xs text-zinc-400">ID: <span class="font-mono text-zinc-300">{id}</span> · PIN: <span class="font-mono text-gold">{pin}</span> · <span id="evt-photo-count-{id}">{total}</span> photos · <span class="text-gold">{selected} / {limit} selected</span></p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <button id="copy-link-{id}" type="button" class="rounded-full border border-room-line px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-gold hover:text-gold">Copy Client Link &amp; PIN</button>
@@ -469,6 +469,22 @@ fn render_events_list(
         <input id="upload-input-{id}" type="file" multiple accept="image/*" class="block w-full text-xs text-zinc-400 file:mr-3 file:rounded-full file:border-0 file:bg-room file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-gold hover:file:bg-zinc-800">
       </div>
       <p id="upload-status-{id}" class="mt-1.5 text-[11px] text-zinc-400"></p>
+      <div id="upload-prog-wrap-{id}" class="hidden mt-2.5 space-y-2 rounded-xl border border-room-line bg-room p-3">
+        <div class="flex items-center justify-between text-[11px]">
+          <span id="upload-overall-text-{id}" class="font-semibold text-gold">0 of 0 photos (0%)</span>
+          <span id="upload-fail-text-{id}" class="text-red-400"></span>
+        </div>
+        <div class="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+          <div id="upload-overall-bar-{id}" class="h-full bg-gold transition-all duration-150" style="width: 0%"></div>
+        </div>
+        <div class="flex items-center justify-between text-[11px] text-zinc-400">
+          <span id="upload-file-name-{id}" class="truncate max-w-[75%]">Preparing...</span>
+          <span id="upload-file-pct-{id}" class="font-mono text-ivory">0%</span>
+        </div>
+        <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+          <div id="upload-file-bar-{id}" class="h-full bg-emerald-500 transition-all duration-75" style="width: 0%"></div>
+        </div>
+      </div>
     </div>
 
     <div>
@@ -538,7 +554,6 @@ fn render_events_list(
         if let Some(upload_input) = document.get_element_by_id(&format!("upload-input-{id}")) {
             let doc = document.clone();
             let eid = id.clone();
-            let nav = Rc::clone(&on_navigate);
             let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
                 let Some(t) = ev.target() else { return };
                 let Ok(input) = t.dyn_into::<HtmlInputElement>() else { return };
@@ -547,25 +562,69 @@ fn render_events_list(
                 if count == 0 {
                     return;
                 }
-                set_text(&doc, &format!("upload-status-{eid}"), &format!("Uploading {count} photo(s)..."));
+                set_hidden(&doc, &format!("upload-prog-wrap-{eid}"), false);
+                set_text(&doc, &format!("upload-status-{eid}"), "Upload in progress — keep this tab open.");
+                set_text(&doc, &format!("upload-overall-text-{eid}"), &format!("0 of {count} photos (0%)"));
+                set_text(&doc, &format!("upload-fail-text-{eid}"), "");
+                set_bar_width(&doc, &format!("upload-overall-bar-{eid}"), 0);
+
                 let doc2 = doc.clone();
                 let eid2 = eid.clone();
-                let nav2 = Rc::clone(&nav);
                 spawn_local(async move {
-                    let mut ok_count = 0;
+                    let mut ok_count: u32 = 0;
+                    let mut fail_count: u32 = 0;
                     for i in 0..count {
                         if let Some(f) = files.get(i) {
-                            if api::upload_photo(&eid2, &f).await.is_ok() {
-                                ok_count += 1;
+                            let fname = f.name();
+                            set_text(&doc2, &format!("upload-file-name-{eid2}"), &fname);
+                            set_text(&doc2, &format!("upload-file-pct-{eid2}"), "0%");
+                            set_bar_width(&doc2, &format!("upload-file-bar-{eid2}"), 0);
+
+                            let doc_p = doc2.clone();
+                            let eid_p = eid2.clone();
+                            let res = api::upload_photo_with_progress(&eid2, &f, move |pct| {
+                                set_text(&doc_p, &format!("upload-file-pct-{eid_p}"), &format!("{pct}%"));
+                                set_bar_width(&doc_p, &format!("upload-file-bar-{eid_p}"), pct);
+                            })
+                            .await;
+
+                            match res {
+                                Ok(updated_evt) => {
+                                    ok_count += 1;
+                                    set_text(
+                                        &doc2,
+                                        &format!("evt-photo-count-{eid2}"),
+                                        &updated_evt.photos.len().to_string(),
+                                    );
+                                }
+                                Err(_) => {
+                                    fail_count += 1;
+                                    set_text(
+                                        &doc2,
+                                        &format!("upload-fail-text-{eid2}"),
+                                        &format!("{fail_count} failed"),
+                                    );
+                                }
                             }
+
+                            let done = ok_count + fail_count;
+                            let overall_pct = ((done as f64 / count as f64) * 100.0).round() as u32;
+                            set_text(
+                                &doc2,
+                                &format!("upload-overall-text-{eid2}"),
+                                &format!("{done} of {count} photos ({overall_pct}%)"),
+                            );
+                            set_bar_width(&doc2, &format!("upload-overall-bar-{eid2}"), overall_pct);
                         }
                     }
-                    set_text(
-                        &doc2,
-                        &format!("upload-status-{eid2}"),
-                        &format!("Uploaded {ok_count}/{count} photo(s). Refreshing..."),
-                    );
-                    nav2("/dashboard");
+
+                    let summary = if fail_count == 0 {
+                        format!("Completed: {ok_count} of {count} photos uploaded (100%).")
+                    } else {
+                        format!("Finished: {ok_count} uploaded, {fail_count} failed out of {count}.")
+                    };
+                    set_text(&doc2, &format!("upload-status-{eid2}"), &summary);
+                    set_text(&doc2, &format!("upload-file-name-{eid2}"), "All files processed");
                 });
             });
             upload_input.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())?;
@@ -1195,6 +1254,13 @@ fn set_class(doc: &Document, id: &str, cls: &str) {
 fn set_text(doc: &Document, id: &str, msg: &str) {
     if let Some(el) = doc.get_element_by_id(id) {
         el.set_text_content(Some(msg));
+    }
+}
+
+fn set_bar_width(doc: &Document, id: &str, pct: u32) {
+    if let Some(el) = doc.get_element_by_id(id) {
+        let clamped = pct.min(100);
+        let _ = el.set_attribute("style", &format!("width: {clamped}%"));
     }
 }
 

@@ -2,10 +2,12 @@
 
 use crate::models::*;
 use serde::de::DeserializeOwned;
+use std::rc::Rc;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{File, Headers, Request, RequestInit, RequestMode, Response};
+use web_sys::{File, Headers, ProgressEvent, Request, RequestInit, RequestMode, Response, XmlHttpRequest};
 
 const SESSION_KEY: &str = "snapbridges_studio_session";
 
@@ -129,38 +131,88 @@ pub async fn verify_gallery_pin(event_id: &str, pin: &str) -> Result<EventGaller
     fetch_json("POST", &format!("/api/events/{event_id}/verify-pin"), Some(body)).await
 }
 
-pub async fn upload_photo(event_id: &str, file: &File) -> Result<EventGallery, String> {
+pub async fn upload_photo_with_progress<F>(
+    event_id: &str,
+    file: &File,
+    on_progress: F,
+) -> Result<EventGallery, String>
+where
+    F: Fn(u32) + 'static,
+{
     let filename = file.name();
     let encoded = js_sys::encode_uri_component(&filename)
         .as_string()
         .unwrap_or_else(|| filename.clone());
     let url = format!("/api/events/{event_id}/upload?filename={encoded}");
+    let token = auth_token();
+    let file_clone = file.clone();
+    let progress_cb = Rc::new(on_progress);
 
-    let opts = RequestInit::new();
-    opts.set_method("POST");
-    opts.set_mode(RequestMode::SameOrigin);
-    if let Some(tok) = auth_token() {
-        let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
-        headers
-            .set("Authorization", &format!("Bearer {tok}"))
-            .map_err(|e| format!("{e:?}"))?;
-        opts.set_headers(&headers);
-    }
-    opts.set_body(file);
+    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+        let xhr = match XmlHttpRequest::new() {
+            Ok(x) => x,
+            Err(e) => {
+                let _ = reject.call1(&JsValue::NULL, &e);
+                return;
+            }
+        };
 
-    let request = Request::new_with_str_and_init(&url, &opts).map_err(|e| format!("{e:?}"))?;
-    let window = web_sys::window().ok_or_else(|| "missing window".to_string())?;
-    let resp_val = JsFuture::from(window.fetch_with_request(&request))
+        if let Err(e) = xhr.open_with_async("POST", &url, true) {
+            let _ = reject.call1(&JsValue::NULL, &e);
+            return;
+        }
+        if let Some(tok) = &token {
+            let _ = xhr.set_request_header("Authorization", &format!("Bearer {tok}"));
+        }
+
+        if let Ok(upload) = xhr.upload() {
+            let prog = Rc::clone(&progress_cb);
+            let on_prog = Closure::<dyn FnMut(ProgressEvent)>::new(move |ev: ProgressEvent| {
+                if ev.length_computable() && ev.total() > 0.0 {
+                    let pct = ((ev.loaded() / ev.total()) * 100.0).round().clamp(0.0, 100.0) as u32;
+                    prog(pct);
+                }
+            });
+            upload.set_onprogress(Some(on_prog.as_ref().unchecked_ref()));
+            on_prog.forget();
+        }
+
+        let xhr_load = xhr.clone();
+        let res_fn = resolve.clone();
+        let rej_fn = reject.clone();
+        let prog_done = Rc::clone(&progress_cb);
+        let on_load = Closure::<dyn FnMut()>::new(move || {
+            let status = xhr_load.status().unwrap_or(0);
+            let text = xhr_load.response_text().ok().flatten().unwrap_or_default();
+            if (200..300).contains(&status) {
+                prog_done(100);
+                let _ = res_fn.call1(&JsValue::NULL, &JsValue::from_str(&text));
+            } else {
+                let _ = rej_fn.call1(
+                    &JsValue::NULL,
+                    &JsValue::from_str(&format!("HTTP {status}: {text}")),
+                );
+            }
+        });
+        xhr.set_onload(Some(on_load.as_ref().unchecked_ref()));
+        on_load.forget();
+
+        let rej_err = reject.clone();
+        let on_err = Closure::<dyn FnMut()>::new(move || {
+            let _ = rej_err.call1(&JsValue::NULL, &JsValue::from_str("Network upload error"));
+        });
+        xhr.set_onerror(Some(on_err.as_ref().unchecked_ref()));
+        on_err.forget();
+
+        if let Err(e) = xhr.send_with_opt_blob(Some(&file_clone)) {
+            let _ = reject.call1(&JsValue::NULL, &e);
+        }
+    });
+
+    let val = JsFuture::from(promise)
         .await
-        .map_err(|e| format!("Upload failed: {e:?}"))?;
-    let resp: Response = resp_val.dyn_into().map_err(|_| "Invalid response".to_string())?;
-    let text_val = JsFuture::from(resp.text().map_err(|e| format!("{e:?}"))?)
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    let text = text_val.as_string().unwrap_or_default();
-    if !resp.ok() {
-        return Err(format!("HTTP {}: {}", resp.status(), text));
-    }
+        .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))?;
+    let text = val.as_string().unwrap_or_default();
     serde_json::from_str(&text).map_err(|e| format!("JSON decode error: {e}"))
 }
 
