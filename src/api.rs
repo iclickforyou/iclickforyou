@@ -263,3 +263,54 @@ pub async fn review_payment(payment_id: String, approve: bool) -> Result<(), Str
     let _: serde_json::Value = fetch_json("POST", "/api/admin/payments/review", Some(body)).await?;
     Ok(())
 }
+
+pub async fn update_studio_branding(
+    studio_name: String,
+    studio_phone: String,
+) -> Result<StudioSession, String> {
+    let body = serde_json::to_string(&BrandingUpdateRequest {
+        studio_name,
+        studio_phone,
+    })
+    .map_err(|e| e.to_string())?;
+    let session: StudioSession = fetch_json("POST", "/api/studio/branding", Some(body)).await?;
+    save_session(&session);
+    Ok(session)
+}
+
+pub async fn upload_studio_logo(file: &File) -> Result<StudioSession, String> {
+    let filename = file.name();
+    let encoded = js_sys::encode_uri_component(&filename)
+        .as_string()
+        .unwrap_or_else(|| filename.clone());
+    let url = format!("/api/studio/logo?filename={encoded}");
+
+    let opts = RequestInit::new();
+    opts.set_method("POST");
+    opts.set_mode(RequestMode::SameOrigin);
+    if let Some(tok) = auth_token() {
+        let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
+        headers
+            .set("Authorization", &format!("Bearer {tok}"))
+            .map_err(|e| format!("{e:?}"))?;
+        opts.set_headers(&headers);
+    }
+    opts.set_body(file);
+
+    let request = Request::new_with_str_and_init(&url, &opts).map_err(|e| format!("{e:?}"))?;
+    let window = web_sys::window().ok_or_else(|| "missing window".to_string())?;
+    let resp_val = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("Logo upload failed: {e:?}"))?;
+    let resp: Response = resp_val.dyn_into().map_err(|_| "Invalid response".to_string())?;
+    let text_val = JsFuture::from(resp.text().map_err(|e| format!("{e:?}"))?)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let text = text_val.as_string().unwrap_or_default();
+    if !resp.ok() {
+        return Err(format!("HTTP {}: {}", resp.status(), text));
+    }
+    let session: StudioSession = serde_json::from_str(&text).map_err(|e| format!("JSON decode error: {e}"))?;
+    save_session(&session);
+    Ok(session)
+}

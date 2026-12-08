@@ -26,6 +26,10 @@ struct UserAccount {
     active_plan: String,
     #[serde(default)]
     plan_expires_at: u64,
+    #[serde(default)]
+    studio_phone: String,
+    #[serde(default)]
+    studio_logo_url: String,
 }
 
 fn default_free_plan() -> String {
@@ -324,12 +328,12 @@ fn issue_session(
     if db.login_logs.len() > 200 {
         db.login_logs.truncate(200);
     }
-    let active_plan = db
+    let (active_plan, studio_phone, studio_logo_url) = db
         .users
         .iter()
         .find(|u| u.email.eq_ignore_ascii_case(email))
-        .map(|u| u.active_plan.clone())
-        .unwrap_or_else(|| "free".to_string());
+        .map(|u| (u.active_plan.clone(), u.studio_phone.clone(), u.studio_logo_url.clone()))
+        .unwrap_or_else(|| ("free".to_string(), String::new(), String::new()));
     db.save(db_path);
     StudioSession {
         email: email.to_string(),
@@ -337,6 +341,8 @@ fn issue_session(
         token,
         is_admin: is_admin_user(email),
         active_plan,
+        studio_phone,
+        studio_logo_url,
     }
 }
 
@@ -384,6 +390,8 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             password_hash: pw_hash,
             active_plan: "free".to_string(),
             plan_expires_at: 0,
+            studio_phone: String::new(),
+            studio_logo_url: String::new(),
         });
         let session = issue_session(&mut db, &ctx.db_path, &email, &studio_name, "password");
         return send_json(stream, "200 OK", &session);
@@ -642,9 +650,113 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
                 u.active_plan = target_plan;
                 u.plan_expires_at = ts + duration_secs;
             }
+            for evt in db.events.iter_mut().filter(|e| e.owner_email.eq_ignore_ascii_case(&target_email)) {
+                evt.show_branding = true;
+            }
         }
         db.save(&ctx.db_path);
         return send_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
+    }
+
+    // Update studio branding (name + contact phone) and sync to all owned galleries
+    if req.method == "POST" && path == "/api/studio/branding" {
+        let Ok(payload) = serde_json::from_slice::<BrandingUpdateRequest>(&req.body) else {
+            return send_json_error(stream, "400 Bad Request", "Invalid branding payload");
+        };
+        let mut db = ctx.db.lock().unwrap();
+        let Some(auth_email) = authenticated_email(&db, req) else {
+            return send_json_error(stream, "401 Unauthorized", "Please sign in");
+        };
+        let s_name = payload.studio_name.trim().to_string();
+        let s_phone = payload.studio_phone.trim().to_string();
+        let mut out_plan = "free".to_string();
+        let mut out_logo = String::new();
+        if let Some(u) = db.users.iter_mut().find(|u| u.email.eq_ignore_ascii_case(&auth_email)) {
+            if !s_name.is_empty() {
+                u.studio_name = s_name.clone();
+            }
+            u.studio_phone = s_phone.clone();
+            out_plan = u.active_plan.clone();
+            out_logo = u.studio_logo_url.clone();
+        }
+        let show = out_plan != "free" || is_admin_user(&auth_email);
+        for evt in db.events.iter_mut().filter(|e| e.owner_email.eq_ignore_ascii_case(&auth_email)) {
+            if !s_name.is_empty() {
+                evt.studio_name = s_name.clone();
+            }
+            evt.studio_phone = s_phone.clone();
+            evt.show_branding = show;
+        }
+        db.save(&ctx.db_path);
+        let tok = req.auth_token.clone().unwrap_or_default();
+        return send_json(
+            stream,
+            "200 OK",
+            &StudioSession {
+                email: auth_email.clone(),
+                studio_name: s_name,
+                token: tok,
+                is_admin: is_admin_user(&auth_email),
+                active_plan: out_plan,
+                studio_phone: s_phone,
+                studio_logo_url: out_logo,
+            },
+        );
+    }
+
+    // Upload studio logo image and sync to all owned galleries
+    if req.method == "POST" && path == "/api/studio/logo" {
+        let mut db = ctx.db.lock().unwrap();
+        let Some(auth_email) = authenticated_email(&db, req) else {
+            return send_json_error(stream, "401 Unauthorized", "Please sign in");
+        };
+        let raw_name = query_param(&req.query, "filename").unwrap_or_else(|| "logo.png".to_string());
+        let clean_name = Path::new(&raw_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("logo.png")
+            .to_string();
+        let slug: String = auth_email
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let logo_dir = ctx.root.join("data").join("uploads").join("logos").join(&slug);
+        if fs::create_dir_all(&logo_dir).is_err() {
+            return send_json_error(stream, "500 Internal Server Error", "Failed to create logo dir");
+        }
+        if fs::write(logo_dir.join(&clean_name), &req.body).is_err() {
+            return send_json_error(stream, "500 Internal Server Error", "Failed to save logo");
+        }
+        let logo_url = format!("/data/uploads/logos/{slug}/{clean_name}");
+        let mut out_name = auth_email.clone();
+        let mut out_phone = String::new();
+        let mut out_plan = "free".to_string();
+        if let Some(u) = db.users.iter_mut().find(|u| u.email.eq_ignore_ascii_case(&auth_email)) {
+            u.studio_logo_url = logo_url.clone();
+            out_name = u.studio_name.clone();
+            out_phone = u.studio_phone.clone();
+            out_plan = u.active_plan.clone();
+        }
+        let show = out_plan != "free" || is_admin_user(&auth_email);
+        for evt in db.events.iter_mut().filter(|e| e.owner_email.eq_ignore_ascii_case(&auth_email)) {
+            evt.studio_logo_url = logo_url.clone();
+            evt.show_branding = show;
+        }
+        db.save(&ctx.db_path);
+        let tok = req.auth_token.clone().unwrap_or_default();
+        return send_json(
+            stream,
+            "200 OK",
+            &StudioSession {
+                email: auth_email.clone(),
+                studio_name: out_name,
+                token: tok,
+                is_admin: is_admin_user(&auth_email),
+                active_plan: out_plan,
+                studio_phone: out_phone,
+                studio_logo_url: logo_url,
+            },
+        );
     }
 
     // List studio's events (requires valid Bearer session token)
@@ -694,10 +806,27 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             Vec::new()
         };
 
+        let (u_name, u_phone, u_logo, show_branding) = db
+            .users
+            .iter()
+            .find(|u| u.email.eq_ignore_ascii_case(&auth_email))
+            .map(|u| {
+                (
+                    u.studio_name.clone(),
+                    u.studio_phone.clone(),
+                    u.studio_logo_url.clone(),
+                    u.active_plan != "free" || is_admin_user(&u.email),
+                )
+            })
+            .unwrap_or_else(|| (payload.studio_name.clone(), String::new(), String::new(), is_admin_user(&auth_email)));
+
         let evt = EventGallery {
             id,
             owner_email: auth_email,
-            studio_name: payload.studio_name,
+            studio_name: if u_name.is_empty() { payload.studio_name } else { u_name },
+            studio_phone: u_phone,
+            studio_logo_url: u_logo,
+            show_branding,
             couple_name: payload.couple_name,
             pin: payload.pin,
             max_picks: payload.max_picks,
@@ -723,6 +852,9 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             let info = GalleryPublicInfo {
                 id: evt.id.clone(),
                 studio_name: evt.studio_name.clone(),
+                studio_phone: evt.studio_phone.clone(),
+                studio_logo_url: evt.studio_logo_url.clone(),
+                show_branding: evt.show_branding,
                 couple_name: evt.couple_name.clone(),
                 max_picks: evt.max_picks,
                 photo_count: evt.photos.len(),

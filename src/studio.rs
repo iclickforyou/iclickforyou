@@ -231,6 +231,17 @@ pub fn render_dashboard_view(
         _ => String::new(),
     };
 
+    let branding_badge = if session.active_plan != "free" || session.is_admin {
+        r#"<span class="rounded-full bg-emerald-600/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">Active on Client Galleries</span>"#
+    } else {
+        r#"<span class="rounded-full bg-gold/15 px-2.5 py-0.5 text-[11px] font-semibold text-gold">Unlocks when you purchase any Pass</span>"#
+    };
+    let logo_preview_src = if session.studio_logo_url.trim().is_empty() {
+        "/demo/iclickforyou_logo.jpg"
+    } else {
+        session.studio_logo_url.as_str()
+    };
+
     root.set_inner_html(&format!(
         r##"<div class="min-h-screen bg-room text-ivory flex flex-col">
   <nav class="sticky top-0 z-40 border-b border-room-line bg-room/85 backdrop-blur-md">
@@ -247,6 +258,37 @@ pub fn render_dashboard_view(
 
   <main class="mx-auto w-full max-w-6xl flex-1 px-4 py-10 space-y-10">
     {checkout_html}
+
+    <section class="rounded-2xl border border-room-line bg-room-card p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-serif text-2xl font-semibold text-ivory">Studio Branding (Client Gallery Header)</h2>
+          <p class="mt-0.5 text-xs text-zinc-400">Your studio name, uploaded logo, and contact number appear on your clients' galleries once you purchase a pass.</p>
+        </div>
+        {branding_badge}
+      </div>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 items-end">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1">Studio Name</label>
+          <input id="brand-name-input" type="text" value="{studio}" placeholder="Your Studio Name" class="w-full rounded-lg border border-room-line bg-room px-3 py-2 text-sm text-ivory focus:border-gold focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1">Contact Number (WhatsApp / Call)</label>
+          <input id="brand-phone-input" type="text" value="{studio_phone}" placeholder="e.g. 9876543210" class="w-full rounded-lg border border-room-line bg-room px-3 py-2 text-sm text-ivory focus:border-gold focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1">Studio Logo</label>
+          <div class="flex items-center gap-3">
+            <img id="brand-logo-preview" src="{logo_preview_src}" alt="Studio Logo" class="h-10 w-10 rounded-full object-cover border border-gold/50 shrink-0">
+            <input id="brand-logo-input" type="file" accept="image/*" class="block w-full text-xs text-zinc-400 file:mr-2 file:rounded-full file:border-0 file:bg-room file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-gold hover:file:bg-zinc-800">
+          </div>
+        </div>
+        <div>
+          <button id="brand-save-btn" type="button" class="w-full rounded-full bg-gold px-5 py-2.5 text-xs font-semibold text-black transition hover:brightness-110">Save Studio Branding</button>
+        </div>
+      </div>
+      <p id="brand-status" class="hidden text-xs text-gold"></p>
+    </section>
 
     <section class="rounded-2xl border border-gold/40 bg-room-card p-6 md:p-8">
       <h1 class="font-serif text-3xl font-semibold text-ivory">Create Event Gallery</h1>
@@ -290,7 +332,52 @@ pub fn render_dashboard_view(
         studio = html_escape(&session.studio_name),
         email = html_escape(&session.email),
         active_plan = html_escape(&session.active_plan),
+        studio_phone = html_escape(&session.studio_phone),
+        logo_preview_src = html_escape(logo_preview_src),
     ));
+
+    if let Some(brand_btn) = document.get_element_by_id("brand-save-btn") {
+        let doc = document.clone();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+            let s_name = input_val(&doc, "brand-name-input");
+            let s_phone = input_val(&doc, "brand-phone-input");
+            set_status(&doc, "brand-status", "Saving studio branding...");
+            let doc2 = doc.clone();
+            spawn_local(async move {
+                match api::update_studio_branding(s_name, s_phone).await {
+                    Ok(_) => set_status(&doc2, "brand-status", "Studio branding saved and synced to your galleries!"),
+                    Err(e) => set_status(&doc2, "brand-status", &format!("Error: {e}")),
+                }
+            });
+        });
+        brand_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+        cb.forget();
+    }
+
+    if let Some(logo_in) = document.get_element_by_id("brand-logo-input") {
+        let doc = document.clone();
+        let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
+            let Some(t) = ev.target() else { return };
+            let Ok(input) = t.dyn_into::<HtmlInputElement>() else { return };
+            let Some(files) = input.files() else { return };
+            let Some(file) = files.get(0) else { return };
+            set_status(&doc, "brand-status", "Uploading studio logo...");
+            let doc2 = doc.clone();
+            spawn_local(async move {
+                match api::upload_studio_logo(&file).await {
+                    Ok(sess) => {
+                        if let Some(img) = doc2.get_element_by_id("brand-logo-preview") {
+                            let _ = img.set_attribute("src", &sess.studio_logo_url);
+                        }
+                        set_status(&doc2, "brand-status", "Studio logo uploaded and synced to your galleries!");
+                    }
+                    Err(e) => set_status(&doc2, "brand-status", &format!("Logo upload failed: {e}")),
+                }
+            });
+        });
+        logo_in.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())?;
+        cb.forget();
+    }
 
     if let Some(upi_btn) = document.get_element_by_id("upi-submit-btn") {
         let doc = document.clone();
@@ -855,9 +942,15 @@ fn render_pin_gate(document: &Document, info: &GalleryPublicInfo) -> Result<(), 
     let Some(main) = document.get_element_by_id("gallery-main") else {
         return Ok(());
     };
+    let brand_header = render_client_branding_header(
+        info.show_branding,
+        &info.studio_name,
+        &info.studio_phone,
+        &info.studio_logo_url,
+    );
     main.set_inner_html(&format!(
         r##"<div class="mx-auto mt-10 max-w-md rounded-2xl border border-gold/40 bg-room-card p-8 text-center shadow-[0_0_80px_-30px_rgba(232,168,73,0.35)]">
-  <span class="inline-block rounded-full border border-room-line bg-room px-3 py-1 text-xs text-gold">{studio}</span>
+  {brand_header}
   <h1 class="mt-4 font-serif text-3xl font-semibold text-ivory">{couple}</h1>
   <p class="mt-2 text-xs text-zinc-400">{count} photos · Up to {limit} album picks</p>
   <div class="mt-6 space-y-4 text-left">
@@ -867,7 +960,6 @@ fn render_pin_gate(document: &Document, info: &GalleryPublicInfo) -> Result<(), 
   </div>
   <p id="pin-gate-error" class="hidden mt-4 text-xs text-red-400"></p>
 </div>"##,
-        studio = html_escape(&info.studio_name),
         couple = html_escape(&info.couple_name),
         count = info.photo_count,
         limit = info.max_picks,
@@ -1002,9 +1094,15 @@ fn render_gallery_cards(
         })
         .collect();
 
+    let brand_header = render_client_branding_header(
+        evt.show_branding,
+        &evt.studio_name,
+        &evt.studio_phone,
+        &evt.studio_logo_url,
+    );
     main.set_inner_html(&format!(
         r##"<div class="text-center mb-8">
-  <span class="inline-block rounded-full border border-room-line bg-room-card px-3 py-1 text-xs text-gold">{studio}</span>
+  {brand_header}
   <h1 class="mt-3 font-serif text-4xl font-semibold text-ivory">{couple}</h1>
   <p class="mt-2 text-sm text-zinc-400">Selected: <span id="gal-selected-count" class="font-semibold text-gold">{selected_count}</span> <span class="font-semibold text-gold">/ {limit}</span> photos · Tap any photo to preview or download</p>
 </div>
@@ -1030,7 +1128,6 @@ fn render_gallery_cards(
     <button id="lb-next" type="button" aria-label="Next photo" class="absolute right-2 z-10 grid h-10 w-10 place-items-center rounded-full bg-black/60 text-xl text-white backdrop-blur transition hover:bg-gold hover:text-black">›</button>
   </div>
 </div>"##,
-        studio = html_escape(&evt.studio_name),
         couple = html_escape(&evt.couple_name),
         limit = evt.max_picks,
         submitted_msg = if evt.submitted {
@@ -1425,6 +1522,43 @@ fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+fn render_client_branding_header(
+    show_branding: bool,
+    studio_name: &str,
+    studio_phone: &str,
+    studio_logo_url: &str,
+) -> String {
+    if !show_branding {
+        return r#"<span class="inline-block rounded-full border border-room-line bg-room-card px-3 py-1 text-xs text-gold">IclickforYou</span>"#.to_string();
+    }
+
+    let logo_html = if studio_logo_url.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<img src="{}" alt="{}" class="h-12 w-12 rounded-full object-cover border border-gold/60 mx-auto mb-2 shadow-md">"#,
+            html_escape(studio_logo_url.trim()),
+            html_escape(studio_name)
+        )
+    };
+    let phone_html = if studio_phone.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#" · <a href="tel:{}" class="text-ivory hover:underline">📞 {}</a>"#,
+            html_escape(studio_phone.trim()),
+            html_escape(studio_phone.trim())
+        )
+    };
+    format!(
+        r#"<div class="inline-flex flex-col items-center">
+  {logo_html}
+  <span class="inline-block rounded-full border border-gold/40 bg-room-card px-3.5 py-1 text-xs font-medium text-gold">{}{phone_html}</span>
+</div>"#,
+        html_escape(studio_name)
+    )
 }
 
 pub fn render_admin_view(

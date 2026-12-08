@@ -11,6 +11,10 @@ pub struct StudioSession {
     pub is_admin: bool,
     #[serde(default = "default_free_plan")]
     pub active_plan: String,
+    #[serde(default)]
+    pub studio_phone: String,
+    #[serde(default)]
+    pub studio_logo_url: String,
 }
 
 fn default_free_plan() -> String {
@@ -30,6 +34,12 @@ pub struct EventGallery {
     pub id: String,
     pub owner_email: String,
     pub studio_name: String,
+    #[serde(default)]
+    pub studio_phone: String,
+    #[serde(default)]
+    pub studio_logo_url: String,
+    #[serde(default)]
+    pub show_branding: bool,
     pub couple_name: String,
     pub pin: String,
     pub max_picks: usize,
@@ -43,10 +53,22 @@ pub struct EventGallery {
 pub struct GalleryPublicInfo {
     pub id: String,
     pub studio_name: String,
+    #[serde(default)]
+    pub studio_phone: String,
+    #[serde(default)]
+    pub studio_logo_url: String,
+    #[serde(default)]
+    pub show_branding: bool,
     pub couple_name: String,
     pub max_picks: usize,
     pub photo_count: usize,
     pub requires_pin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrandingUpdateRequest {
+    pub studio_name: String,
+    pub studio_phone: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
