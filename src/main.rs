@@ -318,7 +318,7 @@ fn plan_limits(email: &str, plan: &str) -> (Option<usize>, Option<usize>) {
 }
 
 /// Sends a 6-digit verification OTP via Brevo HTTPS API (`BREVO_API_KEY`) or SMTPS (`SMTP_USER`/`SMTP_PASS`).
-fn send_otp_email(to_email: &str, code: &str) -> bool {
+fn send_otp_email(to_email: &str, code: &str) -> (bool, String) {
     if let Ok(brevo_key) = env::var("BREVO_API_KEY") {
         let key = brevo_key.trim();
         if !key.is_empty() {
@@ -334,13 +334,11 @@ fn send_otp_email(to_email: &str, code: &str) -> bool {
             })
             .to_string();
 
-            if let Ok(out) = Command::new("curl")
+            return match Command::new("curl")
                 .args([
                     "-sS",
-                    "-o",
-                    "/dev/null",
                     "-w",
-                    "%{http_code}",
+                    "\n%{http_code}",
                     "-X",
                     "POST",
                     "https://api.brevo.com/v3/smtp/email",
@@ -353,22 +351,27 @@ fn send_otp_email(to_email: &str, code: &str) -> bool {
                 ])
                 .output()
             {
-                let status_str = String::from_utf8_lossy(&out.stdout);
-                let ok = status_str.trim().starts_with('2');
-                if !ok {
-                    let err_str = String::from_utf8_lossy(&out.stderr);
-                    eprintln!("[Brevo] HTTP {status_str} {err_str}");
+                Ok(out) => {
+                    let full = String::from_utf8_lossy(&out.stdout).to_string();
+                    let status_line = full.lines().last().unwrap_or("").trim().to_string();
+                    let ok = status_line.starts_with('2');
+                    if !ok {
+                        eprintln!("[Brevo] HTTP {status_line}: {full}");
+                        (false, format!("Brevo error HTTP {status_line}: {full}"))
+                    } else {
+                        (true, "sent".to_string())
+                    }
                 }
-                return ok;
-            }
+                Err(e) => (false, format!("curl error: {e}")),
+            };
         }
     }
 
     let Ok(smtp_user) = env::var("SMTP_USER") else {
-        return false;
+        return (false, "BREVO_API_KEY / SMTP_USER not set in Render Environment".to_string());
     };
     let Ok(smtp_pass) = env::var("SMTP_PASS") else {
-        return false;
+        return (false, "SMTP_PASS not set in Render Environment".to_string());
     };
     let smtp_url = env::var("SMTP_URL").unwrap_or_else(|_| "smtps://smtp.gmail.com:465".to_string());
     let payload = format!(
@@ -393,12 +396,13 @@ fn send_otp_email(to_email: &str, code: &str) -> bool {
         .stdin(Stdio::piped())
         .spawn()
     else {
-        return false;
+        return (false, "Failed to run curl SMTP".to_string());
     };
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(payload.as_bytes());
     }
-    child.wait().map(|s| s.success()).unwrap_or(false)
+    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+    (ok, if ok { "sent".to_string() } else { "SMTP send failed".to_string() })
 }
 
 fn plan_details(plan: &str) -> (u32, u64) {
@@ -545,8 +549,8 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             payload.studio_name.trim().to_string()
         };
         let code = (100000 + ((now_nanos() % 900000) as u32)).to_string();
-        let emailed = send_otp_email(&email, &code);
-        println!("[IclickforYou Signup OTP] {email} -> {code} (smtp_sent={emailed})");
+        let (emailed, reason) = send_otp_email(&email, &code);
+        println!("[IclickforYou Signup OTP] {email} -> {code} (emailed={emailed}, info={reason})");
 
         let mut otps = ctx.otps.lock().unwrap();
         otps.insert(
@@ -558,9 +562,9 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             },
         );
         let msg = if emailed {
-            format!("6-digit verification OTP sent to {email}. Enter it once below to activate your account.")
+            format!("6-digit verification OTP sent to {email}. Check your inbox (and spam folder).")
         } else {
-            format!("6-digit verification OTP generated for {email} (check server logs if SMTP is not configured).")
+            format!("OTP generated for {email}, but email failed ({reason}).")
         };
         return send_json(stream, "200 OK", &OtpRequestResponse { sent: true, message: msg });
     }
