@@ -101,9 +101,28 @@
 
       return JSON.stringify({ copied: copied.length, missing, destName, notesWritten });
     };
+
+    window.icfyMakeThumb = async function(file) {
+      try {
+        const bmp = await createImageBitmap(file);
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+        const w = Math.max(1, Math.round(bmp.width * scale));
+        const h = Math.max(1, Math.round(bmp.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bmp, 0, 0, w, h);
+        bmp.close();
+        return await new Promise((res) => canvas.toBlob((b) => res(b), "image/jpeg", 0.72));
+      } catch (_) {
+        return null;
+      }
+    };
   </script>
   <script type="module">
-    import init from '/pkg/snapbridges_wasm.js?v=6';
+    import init from '/pkg/snapbridges_wasm.js?v=7';
     init().catch((err) => console.error('WASM init failed:', err));
   </script>
 </body>

@@ -8,7 +8,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{File, Headers, ProgressEvent, Request, RequestInit, RequestMode, Response, XmlHttpRequest};
+use web_sys::{Blob, File, Headers, ProgressEvent, Request, RequestInit, RequestMode, Response, XmlHttpRequest};
 
 const SESSION_KEY: &str = "snapbridges_studio_session";
 
@@ -146,6 +146,32 @@ pub async fn verify_gallery_pin(event_id: &str, pin: &str) -> Result<EventGaller
 
 pub async fn delete_event(event_id: &str) -> Result<(), String> {
     let _: serde_json::Value = fetch_json("DELETE", &format!("/api/events/{event_id}"), None).await?;
+    Ok(())
+}
+
+pub async fn upload_thumb_blob(event_id: &str, filename: &str, blob: &Blob) -> Result<(), String> {
+    let encoded = js_sys::encode_uri_component(filename)
+        .as_string()
+        .unwrap_or_else(|| filename.to_string());
+    let url = format!("/api/events/{event_id}/upload?filename={encoded}&thumb=1");
+    let opts = RequestInit::new();
+    opts.set_method("POST");
+    opts.set_mode(RequestMode::SameOrigin);
+    if let Some(tok) = auth_token() {
+        let headers = Headers::new().map_err(|e| format!("{e:?}"))?;
+        let _ = headers.set("Authorization", &format!("Bearer {tok}"));
+        opts.set_headers(&headers);
+    }
+    opts.set_body(blob);
+    let request = Request::new_with_str_and_init(&url, &opts).map_err(|e| format!("{e:?}"))?;
+    let window = web_sys::window().ok_or_else(|| "missing window".to_string())?;
+    let resp_val = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let resp: Response = resp_val.dyn_into().map_err(|_| "Invalid response".to_string())?;
+    if !resp.ok() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
     Ok(())
 }
 

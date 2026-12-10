@@ -25,6 +25,8 @@ fn default_free_plan() -> String {
 pub struct GalleryPhoto {
     pub filename: String,
     pub url: String,
+    #[serde(default)]
+    pub thumb_url: String,
     pub selected: bool,
     pub note: String,
 }

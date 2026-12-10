@@ -1004,6 +1004,7 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             .map(|(f, u)| GalleryPhoto {
                 filename: f.to_string(),
                 url: u.to_string(),
+                thumb_url: u.to_string(),
                 selected: false,
                 note: String::new(),
             })
@@ -1111,8 +1112,9 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
             return send_json(stream, "200 OK", evt);
         }
 
-        // Upload proof photos (studio owner only)
+        // Upload proof photos or thumbnails (`?thumb=1`) (studio owner only)
         if parts.len() == 2 && parts[1] == "upload" && req.method == "POST" {
+            let is_thumb = query_param(&req.query, "thumb").as_deref() == Some("1");
             {
                 let db = ctx.db.lock().unwrap();
                 let Some(auth_email) = authenticated_email(&db, req) else {
@@ -1123,28 +1125,30 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
                         return send_json_error(stream, "403 Forbidden", "Not gallery owner");
                     }
                 }
-                let active_plan = db
-                    .users
-                    .iter()
-                    .find(|u| u.email.eq_ignore_ascii_case(&auth_email))
-                    .map(|u| u.active_plan.clone())
-                    .unwrap_or_else(|| "free".to_string());
-                let (_, max_photos) = plan_limits(&auth_email, &active_plan);
-                if let Some(limit) = max_photos {
-                    let total_photos: usize = db
-                        .events
+                if !is_thumb {
+                    let active_plan = db
+                        .users
                         .iter()
-                        .filter(|e| e.owner_email.eq_ignore_ascii_case(&auth_email))
-                        .map(|e| e.photos.len())
-                        .sum();
-                    if total_photos >= limit {
-                        return send_json_error(
-                            stream,
-                            "403 Forbidden",
-                            &format!(
-                                "Cumulative photo limit ({limit} photos) reached on your {active_plan} plan. Upgrade to upload more."
-                            ),
-                        );
+                        .find(|u| u.email.eq_ignore_ascii_case(&auth_email))
+                        .map(|u| u.active_plan.clone())
+                        .unwrap_or_else(|| "free".to_string());
+                    let (_, max_photos) = plan_limits(&auth_email, &active_plan);
+                    if let Some(limit) = max_photos {
+                        let total_photos: usize = db
+                            .events
+                            .iter()
+                            .filter(|e| e.owner_email.eq_ignore_ascii_case(&auth_email))
+                            .map(|e| e.photos.len())
+                            .sum();
+                        if total_photos >= limit {
+                            return send_json_error(
+                                stream,
+                                "403 Forbidden",
+                                &format!(
+                                    "Cumulative photo limit ({limit} photos) reached on your {active_plan} plan. Upgrade to upload more."
+                                ),
+                            );
+                        }
                     }
                 }
             }
@@ -1156,7 +1160,11 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
                 .unwrap_or("photo.jpg")
                 .to_string();
 
-            let upload_dir = ctx.root.join("data").join("uploads").join(event_id);
+            let upload_dir = if is_thumb {
+                ctx.root.join("data").join("uploads").join(event_id).join("thumbs")
+            } else {
+                ctx.root.join("data").join("uploads").join(event_id)
+            };
             if fs::create_dir_all(&upload_dir).is_err() {
                 return send_json_error(stream, "500 Internal Server Error", "Failed to create upload dir");
             }
@@ -1165,17 +1173,26 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
                 return send_json_error(stream, "500 Internal Server Error", "Failed to write uploaded file");
             }
 
-            let url = format!("/data/uploads/{event_id}/{clean_name}");
+            let url = if is_thumb {
+                format!("/data/uploads/{event_id}/thumbs/{clean_name}")
+            } else {
+                format!("/data/uploads/{event_id}/{clean_name}")
+            };
             let mut db = ctx.db.lock().unwrap();
             let Some(evt) = db.events.iter_mut().find(|e| e.id == event_id) else {
                 return send_json_error(stream, "404 Not Found", "Event not found");
             };
             if let Some(existing) = evt.photos.iter_mut().find(|p| p.filename == clean_name) {
-                existing.url = url;
+                if is_thumb {
+                    existing.thumb_url = url;
+                } else {
+                    existing.url = url;
+                }
             } else {
                 evt.photos.push(GalleryPhoto {
                     filename: clean_name.clone(),
-                    url,
+                    url: if is_thumb { format!("/data/uploads/{event_id}/{clean_name}") } else { url.clone() },
+                    thumb_url: if is_thumb { url } else { String::new() },
                     selected: false,
                     note: String::new(),
                 });

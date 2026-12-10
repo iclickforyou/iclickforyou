@@ -785,6 +785,22 @@ fn render_events_list(
 
                             let doc_p = doc2.clone();
                             let eid_p = eid2.clone();
+                            // Generate and upload lightweight ~30 KB thumbnail first for fast client loading
+                            if let Some(win) = web_sys::window() {
+                                if let Ok(fn_val) = js_sys::Reflect::get(&win, &JsValue::from_str("icfyMakeThumb")) {
+                                    if let Ok(func) = fn_val.dyn_into::<js_sys::Function>() {
+                                        if let Ok(p_val) = func.call1(&win, &f) {
+                                            if let Ok(prom) = p_val.dyn_into::<js_sys::Promise>() {
+                                                if let Ok(blob_val) = wasm_bindgen_futures::JsFuture::from(prom).await {
+                                                    if let Ok(blob) = blob_val.dyn_into::<web_sys::Blob>() {
+                                                        let _ = api::upload_thumb_blob(&eid2, &fname, &blob).await;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             let res = api::upload_photo_with_progress(&eid2, &f, Rc::clone(&xhr2), move |pct| {
                                 set_text(&doc_p, &format!("upload-file-pct-{eid_p}"), &format!("{pct}%"));
                                 set_bar_width(&doc_p, &format!("upload-file-bar-{eid_p}"), pct);
@@ -1191,11 +1207,17 @@ fn render_gallery_cards(
                 format!("✎ {}", html_escape(p.note.trim()))
             };
 
+            let thumb = if p.thumb_url.trim().is_empty() {
+                p.url.as_str()
+            } else {
+                p.thumb_url.as_str()
+            };
+
             format!(
                 r##"<div class="rounded-lg">
   <div class="group relative aspect-[4/5] overflow-hidden rounded-lg bg-zinc-900">
-    <img id="gal-img-{i}" src="{url}" alt="{fname}" loading="lazy" class="h-full w-full cursor-pointer object-cover transition-transform duration-300 group-hover:scale-105">
-    <a href="{url}" download="{fname}" aria-label="Download {fname}" title="Download photo" class="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/50 text-white backdrop-blur transition hover:bg-gold hover:text-black">
+    <img id="gal-img-{i}" src="{thumb}" alt="{fname}" loading="lazy" class="h-full w-full cursor-pointer object-cover transition-transform duration-300 group-hover:scale-105">
+    <a href="{url}" download="{fname}" aria-label="Download {fname}" title="Download full resolution" class="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/50 text-white backdrop-blur transition hover:bg-gold hover:text-black">
       {download_svg}
     </a>
     <button id="gal-heart-{i}" type="button" aria-label="Toggle selection" class="absolute bottom-2 right-2 grid h-10 w-10 place-items-center rounded-full bg-black/40 backdrop-blur transition active:scale-90">
@@ -1210,6 +1232,7 @@ fn render_gallery_cards(
     <input id="gal-note-in-{i}" value="{note_val}" maxlength="300" placeholder="Add retouching note..." class="w-full rounded-lg border border-room-line bg-room-card px-3 py-1.5 text-xs text-ivory focus:border-gold focus:outline-none">
   </div>
 </div>"##,
+                thumb = html_escape(thumb),
                 url = html_escape(&p.url),
                 fname = html_escape(&p.filename),
                 note_val = html_escape(&p.note),
