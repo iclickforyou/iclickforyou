@@ -2,6 +2,7 @@
 
 use crate::models::*;
 use serde::de::DeserializeOwned;
+use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
@@ -95,18 +96,6 @@ pub async fn login(email: String, studio_name: String, password: String) -> Resu
     Ok(session)
 }
 
-pub async fn request_otp(email: String, studio_name: String) -> Result<OtpRequestResponse, String> {
-    let body = serde_json::to_string(&OtpRequest { email, studio_name }).map_err(|e| e.to_string())?;
-    fetch_json("POST", "/api/auth/request-otp", Some(body)).await
-}
-
-pub async fn verify_otp(email: String, otp: String) -> Result<StudioSession, String> {
-    let body = serde_json::to_string(&OtpVerifyRequest { email, otp }).map_err(|e| e.to_string())?;
-    let session: StudioSession = fetch_json("POST", "/api/auth/verify-otp", Some(body)).await?;
-    save_session(&session);
-    Ok(session)
-}
-
 pub async fn request_signup_otp(email: String, studio_name: String) -> Result<OtpRequestResponse, String> {
     let body = serde_json::to_string(&SignupOtpRequest { email, studio_name })
         .map_err(|e| e.to_string())?;
@@ -155,11 +144,17 @@ pub async fn verify_gallery_pin(event_id: &str, pin: &str) -> Result<EventGaller
     fetch_json("POST", &format!("/api/events/{event_id}/verify-pin"), Some(body)).await
 }
 
+pub async fn delete_event(event_id: &str) -> Result<(), String> {
+    let _: serde_json::Value = fetch_json("DELETE", &format!("/api/events/{event_id}"), None).await?;
+    Ok(())
+}
+
 pub async fn upload_photo_with_progress<F>(
     event_id: &str,
     file: &File,
+    active_xhr: Rc<RefCell<Option<XmlHttpRequest>>>,
     on_progress: F,
-) -> Result<EventGallery, String>
+) -> Result<UploadPhotoResponse, String>
 where
     F: Fn(u32) + 'static,
 {
@@ -180,6 +175,7 @@ where
                 return;
             }
         };
+        *active_xhr.borrow_mut() = Some(xhr.clone());
 
         if let Err(e) = xhr.open_with_async("POST", &url, true) {
             let _ = reject.call1(&JsValue::NULL, &e);
@@ -205,7 +201,9 @@ where
         let res_fn = resolve.clone();
         let rej_fn = reject.clone();
         let prog_done = Rc::clone(&progress_cb);
+        let slot_load = Rc::clone(&active_xhr);
         let on_load = Closure::<dyn FnMut()>::new(move || {
+            *slot_load.borrow_mut() = None;
             let status = xhr_load.status().unwrap_or(0);
             let text = xhr_load.response_text().ok().flatten().unwrap_or_default();
             if (200..300).contains(&status) {
@@ -222,11 +220,22 @@ where
         on_load.forget();
 
         let rej_err = reject.clone();
+        let slot_err = Rc::clone(&active_xhr);
         let on_err = Closure::<dyn FnMut()>::new(move || {
+            *slot_err.borrow_mut() = None;
             let _ = rej_err.call1(&JsValue::NULL, &JsValue::from_str("Network upload error"));
         });
         xhr.set_onerror(Some(on_err.as_ref().unchecked_ref()));
         on_err.forget();
+
+        let rej_ab = reject.clone();
+        let slot_ab = Rc::clone(&active_xhr);
+        let on_abort = Closure::<dyn FnMut()>::new(move || {
+            *slot_ab.borrow_mut() = None;
+            let _ = rej_ab.call1(&JsValue::NULL, &JsValue::from_str("Upload cancelled"));
+        });
+        xhr.set_onabort(Some(on_abort.as_ref().unchecked_ref()));
+        on_abort.forget();
 
         if let Err(e) = xhr.send_with_opt_blob(Some(&file_clone)) {
             let _ = reject.call1(&JsValue::NULL, &e);

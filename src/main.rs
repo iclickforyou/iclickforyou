@@ -1049,6 +1049,26 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
         let parts: Vec<&str> = rest.split('/').collect();
         let event_id = parts[0];
 
+        // Delete gallery (studio owner only)
+        if parts.len() == 1 && req.method == "DELETE" {
+            let mut db = ctx.db.lock().unwrap();
+            let Some(auth_email) = authenticated_email(&db, req) else {
+                return send_json_error(stream, "401 Unauthorized", "Please sign in");
+            };
+            let Some(pos) = db.events.iter().position(|e| e.id == event_id) else {
+                return send_json_error(stream, "404 Not Found", "Event not found");
+            };
+            if !db.events[pos].owner_email.eq_ignore_ascii_case(&auth_email) {
+                return send_json_error(stream, "403 Forbidden", "Not gallery owner");
+            }
+            db.events.remove(pos);
+            db.save(&ctx.db_path);
+            drop(db);
+            let upload_dir = ctx.root.join("data").join("uploads").join(event_id);
+            let _ = fs::remove_dir_all(upload_dir);
+            return send_json(stream, "200 OK", &serde_json::json!({ "deleted": true }));
+        }
+
         // Public gallery metadata (does NOT leak photos or PIN before PIN verification)
         if parts.len() == 1 && req.method == "GET" {
             let db = ctx.db.lock().unwrap();
@@ -1154,15 +1174,22 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
                 existing.url = url;
             } else {
                 evt.photos.push(GalleryPhoto {
-                    filename: clean_name,
+                    filename: clean_name.clone(),
                     url,
                     selected: false,
                     note: String::new(),
                 });
             }
-            let updated = evt.clone();
+            let photo_count = evt.photos.len();
             db.save(&ctx.db_path);
-            return send_json(stream, "200 OK", &updated);
+            return send_json(
+                stream,
+                "200 OK",
+                &UploadPhotoResponse {
+                    filename: clean_name,
+                    photo_count,
+                },
+            );
         }
 
         // Save couple selection (requires matching PIN or studio owner token)

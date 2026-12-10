@@ -565,6 +565,7 @@ fn render_events_list(
     <div class="flex flex-wrap items-center gap-2">
       <button id="copy-link-{id}" type="button" class="rounded-full border border-room-line px-4 py-2 text-xs font-medium text-zinc-300 transition hover:border-gold hover:text-gold">Copy Client Link &amp; PIN</button>
       <button id="open-gal-{id}" type="button" class="rounded-full bg-gold px-4 py-2 text-xs font-semibold text-black transition hover:brightness-110">Open Client Gallery →</button>
+      <button id="del-gal-{id}" type="button" class="rounded-full border border-red-900/60 px-3.5 py-2 text-xs font-medium text-red-400 transition hover:bg-red-900/30">Delete</button>
     </div>
   </div>
 
@@ -589,6 +590,10 @@ fn render_events_list(
         </div>
         <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
           <div id="upload-file-bar-{id}" class="h-full bg-emerald-500 transition-all duration-75" style="width: 0%"></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button id="upload-pause-{id}" type="button" class="rounded-full border border-gold/60 px-3 py-1 text-[11px] font-semibold text-gold transition hover:bg-gold hover:text-black">Pause</button>
+          <button id="upload-cancel-{id}" type="button" class="rounded-full border border-red-900/60 px-3 py-1 text-[11px] font-semibold text-red-400 transition hover:bg-red-900/30">Cancel Upload</button>
         </div>
         <p id="upload-fail-list-{id}" class="hidden text-[11px] text-red-400 break-words"></p>
       </div>
@@ -662,9 +667,82 @@ fn render_events_list(
             cb.forget();
         }
 
+        if let Some(del_btn) = document.get_element_by_id(&format!("del-gal-{id}")) {
+            let doc = document.clone();
+            let eid = id.clone();
+            let nav = Rc::clone(&on_navigate);
+            let armed = Rc::new(RefCell::new(false));
+            let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+                let is_armed = *armed.borrow();
+                if !is_armed {
+                    *armed.borrow_mut() = true;
+                    set_text(&doc, &format!("del-gal-{eid}"), "Confirm Delete?");
+                    return;
+                }
+                set_text(&doc, &format!("del-gal-{eid}"), "Deleting...");
+                let eid2 = eid.clone();
+                let nav2 = Rc::clone(&nav);
+                spawn_local(async move {
+                    if api::delete_event(&eid2).await.is_ok() {
+                        nav2("/dashboard");
+                    }
+                });
+            });
+            del_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+            cb.forget();
+        }
+
+        let paused_flag = Rc::new(RefCell::new(false));
+        let cancelled_flag = Rc::new(RefCell::new(false));
+        let active_xhr: Rc<RefCell<Option<web_sys::XmlHttpRequest>>> = Rc::new(RefCell::new(None));
+
+        if let Some(pause_btn) = document.get_element_by_id(&format!("upload-pause-{id}")) {
+            let doc = document.clone();
+            let eid = id.clone();
+            let pf = Rc::clone(&paused_flag);
+            let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+                let now_paused = {
+                    let mut p = pf.borrow_mut();
+                    *p = !*p;
+                    *p
+                };
+                if now_paused {
+                    set_text(&doc, &format!("upload-pause-{eid}"), "Resume");
+                    set_text(&doc, &format!("upload-status-{eid}"), "Upload paused. Click Resume to continue.");
+                } else {
+                    set_text(&doc, &format!("upload-pause-{eid}"), "Pause");
+                    set_text(&doc, &format!("upload-status-{eid}"), "Upload resumed — keep this tab open.");
+                }
+            });
+            pause_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+            cb.forget();
+        }
+
+        if let Some(cancel_btn) = document.get_element_by_id(&format!("upload-cancel-{id}")) {
+            let doc = document.clone();
+            let eid = id.clone();
+            let cf = Rc::clone(&cancelled_flag);
+            let pf = Rc::clone(&paused_flag);
+            let xhr_slot = Rc::clone(&active_xhr);
+            let cb = Closure::<dyn FnMut(Event)>::new(move |_ev: Event| {
+                *cf.borrow_mut() = true;
+                *pf.borrow_mut() = false;
+                if let Some(xhr) = xhr_slot.borrow().as_ref() {
+                    let _ = xhr.abort();
+                }
+                set_text(&doc, &format!("upload-status-{eid}"), "Upload cancelled.");
+                set_text(&doc, &format!("upload-pause-{eid}"), "Pause");
+            });
+            cancel_btn.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref())?;
+            cb.forget();
+        }
+
         if let Some(upload_input) = document.get_element_by_id(&format!("upload-input-{id}")) {
             let doc = document.clone();
             let eid = id.clone();
+            let pf = Rc::clone(&paused_flag);
+            let cf = Rc::clone(&cancelled_flag);
+            let xhr_slot = Rc::clone(&active_xhr);
             let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
                 let Some(t) = ev.target() else { return };
                 let Ok(input) = t.dyn_into::<HtmlInputElement>() else { return };
@@ -673,7 +751,11 @@ fn render_events_list(
                 if count == 0 {
                     return;
                 }
+                *pf.borrow_mut() = false;
+                *cf.borrow_mut() = false;
                 set_hidden(&doc, &format!("upload-prog-wrap-{eid}"), false);
+                set_hidden(&doc, &format!("upload-fail-list-{eid}"), true);
+                set_text(&doc, &format!("upload-pause-{eid}"), "Pause");
                 set_text(&doc, &format!("upload-status-{eid}"), "Upload in progress — keep this tab open.");
                 set_text(&doc, &format!("upload-overall-text-{eid}"), &format!("0 of {count} photos (0%)"));
                 set_text(&doc, &format!("upload-fail-text-{eid}"), "");
@@ -681,11 +763,20 @@ fn render_events_list(
 
                 let doc2 = doc.clone();
                 let eid2 = eid.clone();
+                let pf2 = Rc::clone(&pf);
+                let cf2 = Rc::clone(&cf);
+                let xhr2 = Rc::clone(&xhr_slot);
                 spawn_local(async move {
                     let mut ok_count: u32 = 0;
                     let mut fail_count: u32 = 0;
                     let mut failed_names: Vec<String> = Vec::new();
                     for i in 0..count {
+                        while *pf2.borrow() && !*cf2.borrow() {
+                            sleep_ms(200).await;
+                        }
+                        if *cf2.borrow() {
+                            break;
+                        }
                         if let Some(f) = files.get(i) {
                             let fname = f.name();
                             set_text(&doc2, &format!("upload-file-name-{eid2}"), &fname);
@@ -694,24 +785,28 @@ fn render_events_list(
 
                             let doc_p = doc2.clone();
                             let eid_p = eid2.clone();
-                            let res = api::upload_photo_with_progress(&eid2, &f, move |pct| {
+                            let res = api::upload_photo_with_progress(&eid2, &f, Rc::clone(&xhr2), move |pct| {
                                 set_text(&doc_p, &format!("upload-file-pct-{eid_p}"), &format!("{pct}%"));
                                 set_bar_width(&doc_p, &format!("upload-file-bar-{eid_p}"), pct);
                             })
                             .await;
 
+                            if *cf2.borrow() {
+                                break;
+                            }
+
                             match res {
-                                Ok(updated_evt) => {
+                                Ok(resp) => {
                                     ok_count += 1;
                                     set_text(
                                         &doc2,
                                         &format!("evt-photo-count-{eid2}"),
-                                        &updated_evt.photos.len().to_string(),
+                                        &resp.photo_count.to_string(),
                                     );
                                 }
-                                Err(_) => {
+                                Err(err_msg) => {
                                     fail_count += 1;
-                                    failed_names.push(fname.clone());
+                                    failed_names.push(format!("{fname} ({err_msg})"));
                                     set_text(
                                         &doc2,
                                         &format!("upload-fail-text-{eid2}"),
@@ -737,13 +832,22 @@ fn render_events_list(
                         }
                     }
 
-                    let summary = if fail_count == 0 {
-                        format!("Completed: {ok_count} of {count} photos uploaded (100%).")
+                    if *cf2.borrow() {
+                        set_text(
+                            &doc2,
+                            &format!("upload-status-{eid2}"),
+                            &format!("Cancelled after {ok_count} of {count} photos uploaded."),
+                        );
+                        set_text(&doc2, &format!("upload-file-name-{eid2}"), "Cancelled");
                     } else {
-                        format!("Finished: {ok_count} uploaded, {fail_count} failed out of {count}. Re-upload the failed files listed below.")
-                    };
-                    set_text(&doc2, &format!("upload-status-{eid2}"), &summary);
-                    set_text(&doc2, &format!("upload-file-name-{eid2}"), "All files processed");
+                        let summary = if fail_count == 0 {
+                            format!("Completed: {ok_count} of {count} photos uploaded (100%).")
+                        } else {
+                            format!("Finished: {ok_count} uploaded, {fail_count} failed out of {count}. Re-upload the failed files listed below.")
+                        };
+                        set_text(&doc2, &format!("upload-status-{eid2}"), &summary);
+                        set_text(&doc2, &format!("upload-file-name-{eid2}"), "All files processed");
+                    }
                 });
             });
             upload_input.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref())?;
@@ -1534,6 +1638,23 @@ fn set_bar_width(doc: &Document, id: &str, pct: u32) {
         let clamped = pct.min(100);
         let _ = el.set_attribute("style", &format!("width: {clamped}%"));
     }
+}
+
+async fn sleep_ms(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        if let Some(win) = web_sys::window() {
+            let cb = Closure::once_into_js(move || {
+                let _ = resolve.call0(&JsValue::NULL);
+            });
+            let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                cb.as_ref().unchecked_ref(),
+                ms,
+            );
+        } else {
+            let _ = resolve.call0(&JsValue::NULL);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
 fn html_escape(s: &str) -> String {

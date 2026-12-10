@@ -72,6 +72,12 @@ pub struct BrandingUpdateRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadPhotoResponse {
+    pub filename: String,
+    pub photo_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerifyPinRequest {
     pub pin: String,
 }
