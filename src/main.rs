@@ -317,8 +317,53 @@ fn plan_limits(email: &str, plan: &str) -> (Option<usize>, Option<usize>) {
     }
 }
 
-/// Sends a 6-digit verification OTP via SMTPS (`curl`) when `SMTP_USER` and `SMTP_PASS` are set.
+/// Sends a 6-digit verification OTP via Brevo HTTPS API (`BREVO_API_KEY`) or SMTPS (`SMTP_USER`/`SMTP_PASS`).
 fn send_otp_email(to_email: &str, code: &str) -> bool {
+    if let Ok(brevo_key) = env::var("BREVO_API_KEY") {
+        let key = brevo_key.trim();
+        if !key.is_empty() {
+            let sender_email = env::var("BREVO_SENDER_EMAIL")
+                .unwrap_or_else(|_| admin_email());
+            let body = serde_json::json!({
+                "sender": { "name": "IclickforYou", "email": sender_email },
+                "to": [{ "email": to_email }],
+                "subject": format!("Your IclickforYou Email Verification OTP: {code}"),
+                "htmlContent": format!(
+                    "<div style=\"font-family:sans-serif;padding:20px;background:#0b0d14;color:#faf8f5;border-radius:12px\"><h2 style=\"color:#e8a849\">IclickforYou</h2><p>Your one-time email verification code is:</p><p style=\"font-size:28px;font-weight:bold;letter-spacing:6px;color:#e8a849\">{code}</p><p style=\"color:#a1a1aa;font-size:12px\">This code expires in 10 minutes.</p></div>"
+                )
+            })
+            .to_string();
+
+            if let Ok(out) = Command::new("curl")
+                .args([
+                    "-sS",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "-X",
+                    "POST",
+                    "https://api.brevo.com/v3/smtp/email",
+                    "-H",
+                    &format!("api-key: {key}"),
+                    "-H",
+                    "Content-Type: application/json",
+                    "-d",
+                    &body,
+                ])
+                .output()
+            {
+                let status_str = String::from_utf8_lossy(&out.stdout);
+                let ok = status_str.trim().starts_with('2');
+                if !ok {
+                    let err_str = String::from_utf8_lossy(&out.stderr);
+                    eprintln!("[Brevo] HTTP {status_str} {err_str}");
+                }
+                return ok;
+            }
+        }
+    }
+
     let Ok(smtp_user) = env::var("SMTP_USER") else {
         return false;
     };
