@@ -280,6 +280,12 @@ fn now_nanos() -> u128 {
         .unwrap_or(0)
 }
 
+fn unique_event_id(seq: u64) -> String {
+    let secs_part = (now_secs() & 0x000f_ffff) as u32;
+    let rand_part = ((now_nanos() as u64 ^ seq.wrapping_mul(0x9e37_79b9)) & 0x0fff) as u32;
+    format!("evt-{secs_part:05x}{rand_part:03x}")
+}
+
 /// Deterministic salted FNV-1a + mixing hash for local password verification.
 fn hash_password(email: &str, password: &str) -> String {
     let mut h1: u64 = 0xcbf29ce484222325;
@@ -1039,7 +1045,7 @@ fn handle_api(stream: &mut TcpStream, req: &HttpRequest, ctx: &AppContext) {
         }
 
         db.next_id += 1;
-        let id = format!("evt-{}", db.next_id);
+        let id = unique_event_id(db.next_id);
         let photos = if payload.seed_demo {
             vec![
                 ("ICFY_1001.jpg", "/demo/icfy_01.jpg"),
