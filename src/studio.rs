@@ -13,10 +13,27 @@ pub fn render_login_view(
     window: &Window,
     document: &Document,
     on_success: Rc<dyn Fn()>,
+    default_signup: bool,
 ) -> Result<(), JsValue> {
     let root = document
         .get_element_by_id("app")
         .ok_or_else(|| JsValue::from_str("missing #app"))?;
+
+    let (tab_pw_cls, tab_otp_cls, pw_panel_cls, otp_panel_cls) = if default_signup {
+        (
+            "rounded-full py-2 text-zinc-400 transition hover:text-ivory",
+            "rounded-full bg-gold py-2 text-black transition",
+            "hidden space-y-4",
+            "space-y-4",
+        )
+    } else {
+        (
+            "rounded-full bg-gold py-2 text-black transition",
+            "rounded-full py-2 text-zinc-400 transition hover:text-ivory",
+            "space-y-4",
+            "hidden space-y-4",
+        )
+    };
 
     root.set_inner_html(&format!(
         r##"<div class="min-h-screen bg-room text-ivory flex flex-col">
@@ -27,8 +44,8 @@ pub fn render_login_view(
       <p class="mt-2 text-center text-sm text-zinc-400">Sign in with your email &amp; PIN/password, or verify your email once to sign up.</p>
 
       <div class="mt-5 grid grid-cols-2 gap-2 rounded-full border border-room-line bg-room p-1 text-xs font-semibold">
-        <button id="tab-pw" type="button" class="rounded-full bg-gold py-2 text-black transition">Sign In</button>
-        <button id="tab-otp" type="button" class="rounded-full py-2 text-zinc-400 transition hover:text-ivory">Create Account</button>
+        <button id="tab-pw" type="button" class="{tab_pw_cls}">Sign In</button>
+        <button id="tab-otp" type="button" class="{tab_otp_cls}">Create Account</button>
       </div>
 
       <div class="mt-5 space-y-4">
@@ -37,7 +54,7 @@ pub fn render_login_view(
           <input id="login-email" type="email" placeholder="studio@example.com" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
         </div>
 
-        <div id="pw-panel" class="space-y-4">
+        <div id="pw-panel" class="{pw_panel_cls}">
           <div>
             <label for="login-password" class="block text-xs font-medium text-zinc-300 mb-1.5">Login PIN or Password</label>
             <input id="login-password" type="password" placeholder="Enter your 4+ char PIN or password" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">
@@ -45,7 +62,7 @@ pub fn render_login_view(
           <button id="login-submit-btn" type="button" class="w-full rounded-full bg-gold py-3 text-sm font-semibold text-black transition hover:brightness-110">Sign In →</button>
         </div>
 
-        <div id="otp-panel" class="hidden space-y-4">
+        <div id="otp-panel" class="{otp_panel_cls}">
           <div>
             <label for="login-studio" class="block text-xs font-medium text-zinc-300 mb-1.5">Studio Name</label>
             <input id="login-studio" type="text" placeholder="e.g. Royal Frames Studio" class="w-full rounded-lg border border-room-line bg-room px-3.5 py-2.5 text-sm text-ivory placeholder-zinc-500 focus:border-gold focus:outline-none">

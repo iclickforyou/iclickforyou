@@ -101,8 +101,15 @@ pub fn start() -> Result<(), JsValue> {
             let Ok(Some(anchor)) = el.closest("a[href]") else { return };
             let Some(href) = anchor.get_attribute("href") else { return };
 
-            // Let external links and new-tab links behave normally
-            if href.starts_with("http") || anchor.get_attribute("target").as_deref() == Some("_blank") {
+            // Let external links, new-tab links, download links, and media/static files behave normally
+            if href.starts_with("http")
+                || href.starts_with("tel:")
+                || href.starts_with("mailto:")
+                || anchor.has_attribute("download")
+                || anchor.get_attribute("target").as_deref() == Some("_blank")
+                || href.starts_with("/data/")
+                || href.starts_with("/demo/")
+            {
                 return;
             }
 
@@ -172,7 +179,16 @@ fn render_current_route(
             } else {
                 let nav = make_nav();
                 let on_ok = Rc::new(move || nav("/dashboard"));
-                studio::render_login_view(window, document, on_ok)?;
+                studio::render_login_view(window, document, on_ok, false)?;
+            }
+        }
+        "/signup" => {
+            if let Some(sess) = api::load_session() {
+                studio::render_dashboard_view(window, document, &sess, "free", make_nav())?;
+            } else {
+                let nav = make_nav();
+                let on_ok = Rc::new(move || nav("/dashboard/new"));
+                studio::render_login_view(window, document, on_ok, true)?;
             }
         }
         "/dashboard" | "/dashboard/new" | "/dashboard/studio" => {
@@ -188,7 +204,8 @@ fn render_current_route(
                 let target = format!("{clean_path}{search}");
                 let nav = make_nav();
                 let on_ok = Rc::new(move || nav(&target));
-                studio::render_login_view(window, document, on_ok)?;
+                let default_signup = clean_path == "/dashboard/new";
+                studio::render_login_view(window, document, on_ok, default_signup)?;
             }
         }
         "/admin" => {
@@ -197,7 +214,7 @@ fn render_current_route(
             } else {
                 let nav = make_nav();
                 let on_ok = Rc::new(move || nav("/admin"));
-                studio::render_login_view(window, document, on_ok)?;
+                studio::render_login_view(window, document, on_ok, false)?;
             }
         }
         _ if clean_path.starts_with("/gallery/") => {
@@ -865,7 +882,7 @@ fn render_cta_section() -> String {
     r##"<section class="px-4 pb-20">
   <div class="mx-auto max-w-4xl rounded-3xl border border-gold/40 bg-room-card px-6 py-14 text-center shadow-[0_0_80px_-30px_rgba(212,175,55,0.5)]">
     <h2 class="font-serif text-3xl font-semibold md:text-4xl">From Shoot to Selected in One Tap—With Your Studio Branding on Every Guest's Phone.</h2>
-    <a class="mt-8 inline-block rounded-full bg-gold px-8 py-4 text-base font-semibold text-black transition hover:brightness-110" href="/dashboard/new">Start First Event Free →</a>
+    <a class="mt-8 inline-block rounded-full bg-gold px-8 py-4 text-base font-semibold text-black transition hover:brightness-110" href="/signup">Start First Event Free →</a>
   </div>
 </section>"##
         .to_string()
